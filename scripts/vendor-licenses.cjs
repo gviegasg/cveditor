@@ -3,6 +3,9 @@ const path = require('node:path');
 
 const licenses = [
     ['mammoth', 'LICENSE'],
+    ['docx', 'LICENSE'],
+    ['fflate', 'LICENSE'],
+    ['nanoid (docx)', path.join(path.dirname(require.resolve('nanoid', { paths: [require.resolve('docx')] })), 'LICENSE')],
     ['@xmldom/xmldom', 'LICENSE'],
     ['base64-js', 'LICENSE'],
     ['dingbat-to-unicode', 'LICENSE'],
@@ -25,7 +28,8 @@ const licenses = [
 ];
 
 const notices = licenses.map(([name, filename]) => {
-    const text = fs.readFileSync(path.join(__dirname, '..', 'node_modules', name, filename), 'utf8');
+    const file = path.isAbsolute(filename) ? filename : path.join(__dirname, '..', 'node_modules', name, filename);
+    const text = fs.readFileSync(file, 'utf8');
     return `===== ${name} =====\n${text.trim()}\n`;
 });
 fs.writeFileSync(path.join(__dirname, '..', 'vendor', 'THIRD-PARTY-NOTICES.txt'), notices.join('\n'));

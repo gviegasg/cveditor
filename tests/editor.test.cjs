@@ -11,6 +11,7 @@ const mammoth = mammothContext.mammoth;
 
 const script = fs.readFileSync(path.join(__dirname, '../editor.js'), 'utf8');
 const interfaceScript = fs.readFileSync(path.join(__dirname, '../interface.js'), 'utf8');
+const docxScript = fs.readFileSync(path.join(__dirname, '../docx-export.js'), 'utf8');
 
 function element() {
     let text = '';
@@ -44,7 +45,7 @@ function editor({ width = 300, height = 400, sessionData = new Map() } = {}) {
         'includePhoto', 'photoColumn', 'personalData', 'controlStatus', 'sessionWarning', 'pageWarning',
         'cvAtualInput', 'cvImportStatus', 'jobDescriptionInput', 'promptOutput', 'cvFileUpload', 'jobFileUpload', 'photoUpload',
         'promptBox', 'languageControl', 'feedbackDialog', 'donationOffer', 'donationLink', 'feedbackAfterPdf', 'feedbackFooter',
-        'btnPdf', 'pdfStatus', 'saveSession', 'saveStatus', 'pdfCount', 'interfaceLanguage'];
+        'btnPdf', 'pdfStatus', 'btnDocx', 'docxStatus', 'saveSession', 'saveStatus', 'pdfCount', 'interfaceLanguage'];
     const elements = Object.fromEntries(ids.map(id => [id, element()]));
     Object.assign(elements.feedbackDialog, {
         open: false,
@@ -103,6 +104,7 @@ function editor({ width = 300, height = 400, sessionData = new Map() } = {}) {
         confirm: () => true
     });
     vm.runInContext(interfaceScript, context);
+    vm.runInContext(docxScript, context);
     vm.runInContext(script, context);
     context.verificarPagina = () => false;
     context.ajustarEntradas = () => {};
@@ -571,6 +573,97 @@ test('baixar PDF mantém o currículo e usa um link que não substitui a aba do 
     assert.equal(elements.feedbackDialog.open, true);
     assert.equal(elements.pdfCount.textContent, '1');
     assert.equal(context.sessionStorage.getItem('cveditor_session_pdf_count'), '1');
+});
+
+test('DOCX contém texto editável, campos adicionais, idioma, margens, fonte e foto opcional', async () => {
+    const { context, elements, fields } = editor();
+    context.docx = require('docx');
+    const data = Object.fromEntries(fields.map(field => [field.dataset.field, '']));
+    Object.assign(data, {
+        nome: 'Pessoa <Teste>', cargo: 'Analyst', email: 'teste@example.test',
+        resumo: 'Primeira linha\nSegunda & linha', competencia2: 'Gestão',
+        experiencia1Cargo: 'Desenvolvedor', experiencia1Data: '2021–2023',
+        experiencia1Empresa: 'Empresa', experiencia1Detalhes: 'Resultado',
+        experiencia4Cargo: 'Especialista', experiencia4Data: '2024',
+        experiencia4Empresa: 'Outra empresa', experiencia4Detalhes: 'Outro resultado',
+        educacao4: 'Curso adicional'
+    });
+    const settings = { margem: 8, fonte: 'Georgia, serif', tamanho: 12, idioma: 'en' };
+    const labels = vm.runInContext('({...CV_LANGUAGES.en.labels, photo: CV_LANGUAGES.en.photo})', context);
+    const image = {
+        data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z1awAAAAASUVORK5CYII=',
+        width: 400, height: 400
+    };
+    const output = await context.criarDocumentoDocx(data, settings, labels, image);
+    const bytes = await output.arrayBuffer();
+    const zip = await JSZip.loadAsync(bytes);
+    const xml = await zip.file('word/document.xml').async('string');
+    const styles = await zip.file('word/styles.xml').async('string');
+    const extracted = await mammoth.extractRawText({ arrayBuffer: bytes });
+    for (const text of ['Pessoa <Teste>', 'teste@example.test', 'Primeira linha', 'Segunda & linha',
+        'Gestão', 'Especialista', 'Outro resultado', 'Curso adicional', 'PROFESSIONAL SUMMARY', 'EDUCATION']) {
+        assert.ok(extracted.value.includes(text), text);
+    }
+    assert.match(xml, /<w:br\/>/);
+    assert.match(xml, /<w:pgSz w:w="11906" w:h="16838"/);
+    assert.match(xml, /<w:pgMar w:top="454" w:right="454" w:bottom="454" w:left="454"/);
+    assert.match(styles, /Georgia/);
+    assert.ok(Object.keys(zip.files).some(name => /^word\/media\/.*\.png$/.test(name)));
+    assert.equal(elements.pdfCount.textContent, '0');
+
+    const withoutPhoto = await context.criarDocumentoDocx(data, settings, labels, null);
+    const plainZip = await JSZip.loadAsync(await withoutPhoto.arrayBuffer());
+    assert.equal(Object.keys(plainZip.files).some(name => /^word\/media\/.+\.(png|jpg)$/.test(name)), false);
+});
+
+test('DOCX indisponível ou com texto inválido informa erro sem substituir currículo nem contar PDF', async () => {
+    const { context, elements, fields } = editor();
+    fields[0].textContent = 'Nome preservado';
+    await context.gerarDOCX();
+    assert.match(elements.docxStatus.textContent, /biblioteca de DOCX não está disponível/);
+    assert.equal(elements.pdfCount.textContent, '0');
+    context.docx = require('docx');
+    const link = { download: '', remove() {}, click() { throw new Error('não deveria baixar'); } };
+    context.document.createElement = () => link;
+    context.URL = { createObjectURL() { throw new Error('não deveria criar URL'); } };
+    elements.btnDocx.childNodes = [];
+    elements.btnDocx.replaceChildren = () => {};
+    elements.resumoTexto.textContent = 'Texto\u0000inválido';
+    await context.gerarDOCX();
+    assert.match(elements.docxStatus.textContent, /caracteres não suportados/);
+    assert.equal(fields[0].textContent, 'Nome preservado');
+    assert.equal(elements.pdfCount.textContent, '0');
+});
+
+test('download DOCX preserva a sessão e é cancelado se a sessão terminar durante a geração', async () => {
+    const { context, elements, fields } = editor();
+    context.docx = {};
+    elements.btnDocx.childNodes = [];
+    elements.btnDocx.replaceChildren = () => {};
+    fields[0].textContent = 'Nome preservado';
+    const links = [];
+    context.document.createElement = () => {
+        const link = { download: '', remove() {}, click() { links.push({ name: this.download, target: this.target }); } };
+        return link;
+    };
+    context.document.body = { append() {} };
+    context.URL = { createObjectURL() { return 'blob:docx-test'; } };
+    context.criarDocumentoDocx = async () => new Blob(['docx']);
+    await context.gerarDOCX();
+    assert.deepEqual(links, [{ name: 'CV.docx', target: '_blank' }]);
+    assert.equal(fields[0].textContent, 'Nome preservado');
+    assert.equal(elements.pdfCount.textContent, '0');
+    assert.match(elements.docxStatus.textContent, /Download de DOCX iniciado/);
+
+    let finish;
+    context.criarDocumentoDocx = () => new Promise(resolve => { finish = resolve; });
+    const pending = context.gerarDOCX();
+    vm.runInContext('sessionRevision++', context);
+    finish(new Blob(['docx']));
+    await pending;
+    assert.equal(links.length, 1);
+    assert.match(elements.docxStatus.textContent, /sessão terminou/);
+    assert.equal(elements.btnDocx.disabled, false);
 });
 
 test('sem download direto, mostra o aviso junto ao botão e não altera o currículo', async () => {

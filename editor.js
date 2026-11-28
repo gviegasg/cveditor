@@ -654,6 +654,7 @@ function resetSession() {
     if (feedbackDialog.open) feedbackDialog.close();
     document.getElementById('donationOffer').classList.add('hidden');
     mostrarMensagem(document.getElementById('pdfStatus'), '');
+    mostrarMensagem(document.getElementById('docxStatus'), '');
     removerFoto();
     applySettings({ margem: 10, fonte: FONTS[0], tamanho: 10, idioma: 'pt-BR' });
     dirty = false;
@@ -713,6 +714,16 @@ function registrarAtividade() {
     scheduleSession();
 }
 
+function iniciarDownload(link, url, nome) {
+    link.href = url;
+    link.download = nome;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+}
+
 async function gerarPDF() {
     const btn = document.getElementById('btnPdf');
     const pdfStatus = document.getElementById('pdfStatus');
@@ -754,14 +765,8 @@ async function gerarPDF() {
             await worker.set({ canvas: cropped });
         }
         url = URL.createObjectURL(await worker.toPdf().outputPdf('blob'));
-        link.href = url;
-        link.download = 'CV.pdf';
         // Se o navegador abrir uma prévia em vez de baixar, não substitui a aba do editor.
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.hidden = true;
-        document.body.append(link);
-        link.click();
+        iniciarDownload(link, url, 'CV.pdf');
         contarPDF();
     } catch (error) {
         console.error('Erro na exportação:', error);
@@ -777,6 +782,69 @@ async function gerarPDF() {
         btn.replaceChildren(...original);
     }
     mostrarApoio();
+}
+
+async function gerarDOCX() {
+    const btn = document.getElementById('btnDocx');
+    const result = document.getElementById('docxStatus');
+    if (typeof docx === 'undefined' || typeof criarDocumentoDocx !== 'function') {
+        mostrarMensagem(result, '⚠️ A biblioteca de DOCX não está disponível. Guarda o texto antes de atualizar a página.');
+        return;
+    }
+    const link = document.createElement('a');
+    if (!('download' in link) || typeof URL.createObjectURL !== 'function') {
+        mostrarMensagem(result, '⚠️ O download de DOCX não está disponível neste navegador.');
+        return;
+    }
+    const original = [...btn.childNodes];
+    const revision = sessionRevision;
+    mostrarMensagem(result, '');
+    btn.disabled = true;
+    mostrarMensagem(btn, 'A gerar...');
+    let url;
+    try {
+        const configuracao = sessionSettings();
+        validateSettings(configuracao);
+        const campos = currentFields();
+        entryCounts(campos);
+        const unsupported = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]/u;
+        if (Object.values(campos).some(value => unsupported.test(value))) {
+            throw new Error('O texto contém caracteres não suportados pelo DOCX. Remove-os e tenta novamente.');
+        }
+        let fotografia = null;
+        if (document.getElementById('includePhoto').checked) {
+            if (!photoData) throw new Error('A foto selecionada está indisponível.');
+            const data = photoData;
+            const image = new Image();
+            await new Promise((resolve, reject) => {
+                image.onload = resolve;
+                image.onerror = () => reject(new Error('Não foi possível abrir esta imagem.'));
+                image.src = data;
+            });
+            fotografia = { data, width: image.naturalWidth, height: image.naturalHeight };
+        }
+        checkSession(revision);
+        const language = CV_LANGUAGES[configuracao.idioma];
+        const blob = await criarDocumentoDocx(campos, configuracao, { ...language.labels, photo: language.photo }, fotografia);
+        checkSession(revision);
+        url = URL.createObjectURL(blob);
+        iniciarDownload(link, url, 'CV.docx');
+        mostrarMensagem(result, 'Download de DOCX iniciado. Confirma o ficheiro no teu dispositivo.');
+    } catch (error) {
+        console.error('Erro na exportação DOCX:', error);
+        const known = [
+            'O texto contém caracteres não suportados pelo DOCX. Remove-os e tenta novamente.',
+            'A sessão terminou durante a operação. Tenta novamente.'
+        ];
+        mostrarMensagem(result, '⚠️ ' + (known.includes(error.message)
+            ? error.message : 'Não foi possível gerar o DOCX. Verifica os dados e tenta novamente.'));
+    } finally {
+        link.remove();
+        if (url) setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        btn.disabled = false;
+        interfaceMessages.delete(btn);
+        btn.replaceChildren(...original);
+    }
 }
 
 function mostrarApoio(link = DONATION_URL) {

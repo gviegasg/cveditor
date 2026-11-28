@@ -176,6 +176,12 @@ Este diário reúne os onze commits da branch `main` desde o primeiro até `10eb
 - Foi acrescentado um contador local à aba de downloads de PDF iniciados, que não representa um total global nem confirma se o arquivo foi gravado.
 - Os 36 testes automatizados passaram. No Chromium com tela de celular emulada, foram conferidos recuperação após atualizar, preservação de quebras de linha, tradução manual, remoção da cópia ao desmarcar e manutenção do contador após atualizar. A geração iniciou o download; o navegador de teste não confirmou a gravação do arquivo.
 
+### Download de DOCX editável
+
+- Foi adicionada a opção **Baixar DOCX** nos ajustes do editor, gerada localmente com texto editável, títulos no idioma selecionado, campos adicionais, margens, fonte e foto opcional. O botão de PDF e seu contador foram mantidos; baixar o DOCX não altera o currículo na aba.
+- O README explica como abrir o arquivo no Google Docs e avisa que a formatação pode variar. A biblioteca de geração e suas licenças foram incluídas no projeto; não há envio automático do documento.
+- Os 39 testes automatizados passaram. No Chromium, a geração com e sem foto e a interface em telas de 320, 768 e 1280 pixels foram verificadas com dados fictícios. No LibreOffice, um exemplo abriu em uma página A4 e outro com vinte experiências e formações preservou as últimas entradas em três páginas. O Google Docs não foi testado diretamente.
+
 ## Situação e decisões registradas
 
 - O editor atual é uma aplicação estática no navegador, sem API de IA, conta ou backend próprio. O armazenamento temporário do currículo é opcional e desativado por padrão.

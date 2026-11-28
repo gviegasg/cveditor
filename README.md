@@ -1,6 +1,6 @@
 # CV Editor
 
-Editor gratuito de currículo no navegador, com fotografia opcional, impressão em A4 e prompts para o chat de IA escolhido pelo utilizador.
+Editor gratuito de currículo no navegador, com fotografia opcional, PDF em A4, DOCX editável e prompts para o chat de IA escolhido pelo utilizador.
 Uma escrita clara e experiências relevantes para a vaga podem ajudar a chamar a atenção dos recrutadores, sem garantir uma entrevista ou seleção.
 
 [Usar o CV Editor online](https://gviegasg.github.io/cveditor/) · [Diário de desenvolvimento](./DIARIO.md)
@@ -14,7 +14,10 @@ Acede à versão online ou abre `index.html` num navegador moderno. A página in
 3. Ajusta a margem, a fonte e o tamanho diretamente nos controlos do editor. Se o conteúdo exceder uma página A4, surge um aviso; revê também a pré-visualização do navegador.
 4. Opcionalmente, marca **Guardar os dados nesta aba durante a sessão** para recuperá-los após atualizar a página. O aviso junto à opção indica se a gravação falhou.
 5. Usa **Descarregar PDF** (no canto superior direito) para gerar o documento A4. O botão fica acessível enquanto percorres a página e o currículo continua editável na mesma aba após o download. O contador mostra downloads iniciados nesta sessão, não um total global nem arquivos cuja gravação no dispositivo foi confirmada. A impressão do navegador não é contada. O PDF é gerado a partir de uma imagem e depende da biblioteca carregada pela internet. Se precisares de um PDF com texto selecionável, usa a opção de impressão do próprio navegador. O PDF não pode ser usado para retomar a edição depois de terminar a sessão.
-6. Se precisares de recomeçar, usa **Limpar CV**, abaixo da folha. O editor só apaga os dados da sessão após a tua confirmação.
+6. Para um documento editável, usa **Descarregar DOCX** nos ajustes do editor. O ficheiro inclui os campos preenchidos, os títulos no idioma escolhido e a foto se estiver marcada. Mantém margem, fonte e tamanho aproximados, mas o aspeto e a paginação podem variar entre programas. Revê o documento depois de o abrir.
+7. Se precisares de recomeçar, usa **Limpar CV**, abaixo da folha. O editor só apaga os dados da sessão após a tua confirmação.
+
+Para editar no Google Docs, envia o DOCX para o Google Drive e abre-o com o Documentos Google; podes optar por guardá-lo como documento Google. O envio é feito pelo utilizador e partilha o ficheiro com o Google. O DOCX pode ser editado fora do site, mas carregá-lo no assistente apenas lê o texto e **não preenche os campos do editor**.
 
 A página começa em português do Brasil e oferece português de Portugal, espanhol e inglês no seletor do cabeçalho. O idioma da página e o do CV são independentes; ambos começam em português do Brasil numa sessão nova. O idioma do CV altera os títulos e as orientações, mas **não traduz automaticamente o texto escrito**. Podes usar o fluxo manual de tradução no assistente, descrito abaixo.
 
@@ -24,7 +27,7 @@ O editor não envia o CV para um servidor. Por padrão, os dados ficam na memór
 
 Esse armazenamento normalmente termina ao fechar a aba e também expira após duas horas de inatividade, mas alguns navegadores podem restaurar abas e os seus dados após o fecho ou duplicá-los numa nova aba. Em dispositivos partilhados, desmarca a opção antes de sair. O armazenamento pode falhar ou exceder a quota do navegador, especialmente com fotografias; nesse caso aparece um aviso e a opção é desativada. Guarda o texto noutro lugar antes de sair. O contador de downloads e a hora da última atividade são guardados separadamente na sessão da aba, mesmo sem marcar a opção. Ao regressar a uma página suspensa, o prazo de inatividade é verificado.
 
-O PDF é um ficheiro no dispositivo do utilizador: não é apagado pelo editor e pode conter dados pessoais. Guarda-o num local seguro. Ao copiar o prompt ou enviá-lo a um serviço de IA, os dados incluídos ficam na área de transferência ou são partilhados com esse serviço. A biblioteca de PDF é carregada de um CDN, que pode receber dados de ligação, como o endereço IP; o navegador verifica a integridade da versão utilizada.
+O PDF e o DOCX são ficheiros no dispositivo do utilizador: não são apagados pelo editor e podem conter dados pessoais. Guarda-os num local seguro. O DOCX é criado no navegador com uma biblioteca distribuída com o site; o editor não o envia a um servidor. Ao copiar o prompt ou enviá-lo a um serviço de IA, os dados incluídos ficam na área de transferência ou são partilhados com esse serviço. A biblioteca de PDF é carregada de um CDN, que pode receber dados de ligação, como o endereço IP; o navegador verifica a integridade da versão utilizada.
 
 Uma versão anterior guardava rascunhos no navegador. Se existirem, o editor mostra opções para os recuperar ou apagar. Esses dados antigos permanecem no navegador até serem apagados pelo utilizador. A recuperação converte até seis competências e 20 experiências ou formações por secção. Se a fotografia antiga não cumprir os requisitos, podes recuperar apenas o texto. Se a estrutura não puder ser convertida, os dados antigos não são apagados.
 
@@ -58,4 +61,4 @@ Executa `npm test` para os testes automatizados. Os fluxos de foto, ficheiros de
 
 O CSS gerado está incluído no projeto, pelo que não é necessário instalar dependências para utilizar o editor. Após alterar classes no HTML ou JavaScript, executa `npm ci` e `npm run build:css` para atualizar `styles.css`.
 
-A biblioteca local para ler DOCX e os seus avisos de licença estão em `vendor/`. Após alterar a versão das dependências, executa `npm run build:vendor` para regenerá-los.
+As bibliotecas locais para ler e gerar DOCX e os seus avisos de licença estão em `vendor/`. Após alterar a versão das dependências, executa `npm run build:vendor` para regenerá-los.
