@@ -167,9 +167,18 @@ Este diário reúne os onze commits da branch `main` desde o primeiro até `10eb
 - O botão **Usar texto do editor** copia os campos preenchidos do resumo à formação para o assistente, sem os dados do cabeçalho. O mesmo recorte é usado quando o campo do currículo no assistente fica vazio. Nenhum dado é enviado à IA automaticamente.
 - No Chromium com tela de celular emulada, a cópia e o prompt incluíram experiências e formações adicionadas sem incluir o cabeçalho. Os 30 testes automatizados passaram.
 
+## 28 de novembro de 2026
+
+### Recuperação da sessão, tradução e contador
+
+- Foi adicionada uma opção desmarcada por padrão para recuperar nesta aba o currículo, a foto, os ajustes e os textos do assistente após atualizar. A cópia é removida ao desmarcar, ao limpar o currículo ou após duas horas de inatividade. O navegador pode restaurar ou duplicar abas, e falhas de armazenamento são informadas.
+- O assistente passou a gerar um prompt para traduzir o endereço e os campos profissionais no idioma escolhido. O usuário envia o texto à IA de sua escolha e aplica a resposta manualmente após validação e confirmação; nome, e-mail, telefone e foto não são incluídos. Alterações posteriores no currículo ou idioma exigem novo prompt.
+- Foi acrescentado um contador local à aba de downloads de PDF iniciados, que não representa um total global nem confirma se o arquivo foi gravado.
+- Os 36 testes automatizados passaram. No Chromium com tela de celular emulada, foram conferidos recuperação após atualizar, preservação de quebras de linha, tradução manual, remoção da cópia ao desmarcar e manutenção do contador após atualizar. A geração iniciou o download; o navegador de teste não confirmou a gravação do arquivo.
+
 ## Situação e decisões registradas
 
-- O editor atual é uma aplicação estática no navegador, sem API de IA, conta, backend próprio ou armazenamento automático do currículo.
+- O editor atual é uma aplicação estática no navegador, sem API de IA, conta ou backend próprio. O armazenamento temporário do currículo é opcional e desativado por padrão.
 - A IA é opcional e recebe os dados somente quando o usuário envia o prompt ao serviço escolhido. O PDF fica no dispositivo e pode conter dados pessoais.
 - Doações foram consideradas como contribuição voluntária; não há cobrança obrigatória nem limite diário de downloads. Publicidade e venda de banners foram discutidas, mas não foram implementadas.
 - Na avaliação de produto e usabilidade, ficaram como oportunidades melhorias adicionais de acessibilidade e da qualidade textual do PDF direto. São itens de melhoria, não alterações concluídas neste diário.

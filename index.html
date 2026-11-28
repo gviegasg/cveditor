@@ -205,7 +205,7 @@
                 <article class="rounded-xl border border-slate-200 bg-white p-5">
                     <p class="text-xs font-bold uppercase tracking-wider text-[#004494]">01 · Edita</p>
                     <h3 class="mt-3 text-base font-bold text-slate-900">Preenche o currículo</h3>
-                    <p class="mt-2 text-sm leading-relaxed text-slate-600">Como o site não guarda as tuas informações, escreve e guarda primeiro o texto num bloco de notas ou num rascunho de e-mail. Depois, preenche os campos abaixo e adiciona uma foto se quiseres.</p>
+                    <p class="mt-2 text-sm leading-relaxed text-slate-600">Guarda primeiro o texto num bloco de notas ou num rascunho de e-mail. Depois, preenche os campos abaixo e adiciona uma foto se quiseres.</p>
                     <p class="mt-2 text-sm leading-relaxed text-slate-600">No telemóvel, a edição é adaptada ao ecrã; usa-o na horizontal se preferires. Confirma o formato no PDF.</p>
                 </article>
                 <article class="rounded-xl border border-slate-200 bg-white p-5">
@@ -216,7 +216,7 @@
                 <article class="rounded-xl border border-slate-200 bg-white p-5">
                     <p class="text-xs font-bold uppercase tracking-wider text-[#004494]">03 · Revê</p>
                     <h3 class="mt-3 text-base font-bold text-slate-900">Aplica e confirma</h3>
-                    <p class="mt-2 text-sm leading-relaxed text-slate-600">Se usaste IA, cola a resposta JSON no painel e clica em Aplicar resposta ao CV. Apenas o cargo, o resumo e seis competências mudam. Revê a escrita e confirma os factos.</p>
+                    <p class="mt-2 text-sm leading-relaxed text-slate-600">Se usaste IA, cola a resposta JSON no painel e escolhe o botão correspondente à adaptação ou tradução. Revê a escrita e confirma os factos.</p>
                 </article>
                 <article class="rounded-xl border border-slate-200 bg-white p-5">
                     <p class="text-xs font-bold uppercase tracking-wider text-[#004494]">04 · Guarda</p>
@@ -224,7 +224,7 @@
                     <p class="mt-2 text-sm leading-relaxed text-slate-600">Usa Descarregar PDF no canto superior direito. Podes continuar a editar na mesma aba. Guarda também o texto noutro lugar: não é possível retomar a edição pelo PDF.</p>
                 </article>
             </div>
-            <p class="mt-5 text-xs leading-relaxed text-slate-600">O editor não guarda o CV automaticamente nem o envia para um servidor. Os dados desta sessão são descartados ao atualizar ou fechar a página, ou após 2 horas de inatividade. O PDF fica no teu dispositivo. Se enviares o prompt a um serviço de IA, estarás a partilhar com ele os dados incluídos. O site carrega a biblioteca de PDF de um fornecedor externo, que pode receber dados de ligação como o endereço IP.</p>
+            <p class="mt-5 text-xs leading-relaxed text-slate-600">Por padrão, os dados são descartados ao atualizar ou fechar a página, ou após 2 horas de inatividade. Podes ativar a recuperação nesta aba após uma atualização. O editor não envia o CV para um servidor. O PDF fica no teu dispositivo. Se enviares um prompt a um serviço de IA, partilharás com ele os dados incluídos. A biblioteca de PDF é carregada de um fornecedor externo, que pode receber dados de ligação, como o endereço IP.</p>
         </section>
     </main>
 
@@ -274,8 +274,14 @@
                 <button type="button" onclick="adicionarEntrada('educacao')" class="font-semibold underline">Adicionar formação</button>
                 <button type="button" onclick="removerEntrada('educacao')" class="font-semibold underline">Remover última formação</button>
             </div>
+            <div class="mt-4 text-xs text-slate-700">
+                <label class="font-semibold"><input id="saveSession" type="checkbox" class="mr-1"> Guardar os dados nesta aba durante a sessão</label>
+                <p class="mt-1">Permite recuperar o CV, a foto, os ajustes e os textos do assistente após atualizar. Ao desmarcar, os dados guardados são apagados. A sessão termina ao fechar a aba ou após 2 horas de inatividade; o navegador pode restaurar abas fechadas.</p>
+                <p id="saveStatus" class="mt-1 font-semibold" role="status" aria-live="polite"></p>
+            </div>
             <p id="controlStatus" class="mt-3 text-xs text-slate-700" role="status" aria-live="polite"></p>
-            <p class="mt-2 text-xs text-slate-500">O idioma altera os títulos e as orientações; escreve os teus dados no idioma escolhido.</p>
+            <p class="mt-2 text-xs text-slate-500">O idioma altera títulos e orientações, não o texto escrito. Para traduzi-lo, usa o prompt de tradução no assistente ✨.</p>
+            <p class="mt-2 text-xs text-slate-500"><span>Downloads de PDF iniciados nesta sessão:</span> <span id="pdfCount" aria-live="polite">0</span></p>
             <p id="pageWarning" class="hidden mt-3 rounded bg-amber-50 p-2 text-xs font-semibold text-amber-800" role="status" aria-live="polite">O conteúdo excede uma página A4. Reduz o texto, a fonte ou a margem antes de descarregar o PDF.</p>
             <p id="sessionWarning" class="hidden mt-3 rounded bg-amber-50 p-2 text-xs font-semibold text-amber-800" role="status" aria-live="polite"></p>
         </div>
@@ -424,6 +430,8 @@
                 <button onclick="gerarPrompt('entrevista')" class="bg-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-indigo-700 transition">Prompt: Entrevista</button>
                 <button onclick="gerarPrompt('carta')" class="bg-[#004494] text-white text-xs py-3 rounded-lg font-bold hover:bg-blue-800 transition">Prompt: Carta</button>
             </div>
+            <button type="button" onclick="gerarPromptTraducao()" class="w-full bg-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-indigo-700 transition mb-2">Prompt: Traduzir texto do CV</button>
+            <p class="text-xs text-gray-600 mb-3">Seleciona o idioma do CV, gera o prompt e envia-o à IA que escolheres. O prompt inclui a morada e os campos profissionais preenchidos, mas não os campos de nome, email, telefone ou foto. Revê o conteúdo: outros campos podem conter dados pessoais.</p>
 
             <div id="promptBox" class="hidden">
                 <label for="promptOutput" class="text-xs font-bold text-gray-600 uppercase tracking-wide mb-1">3 · Prompt gerado — copia e envia na tua IA</label>
@@ -431,9 +439,10 @@
                 <button id="btnCopiar" onclick="copiarPrompt()" class="w-full bg-gray-700 text-white text-xs py-3 rounded-lg font-bold hover:bg-gray-900 transition mb-3">📋 Copiar prompt</button>
             </div>
 
-            <label for="respostaInput" class="text-xs font-bold text-gray-600 uppercase tracking-wide mb-1">4 · Cola a resposta da IA (só para "Adaptar CV")</label>
-            <textarea id="respostaInput" autocomplete="off" class="w-full text-base p-3 border border-gray-300 rounded-lg mb-2 h-20 focus:outline-none focus:border-[#004494]" placeholder='Cola aqui a resposta da IA (o JSON com cargo, resumo e competências)'></textarea>
+            <label for="respostaInput" class="text-xs font-bold text-gray-600 uppercase tracking-wide mb-1">4 · Cola a resposta da IA (adaptação ou tradução)</label>
+            <textarea id="respostaInput" autocomplete="off" class="w-full text-base p-3 border border-gray-300 rounded-lg mb-2 h-20 focus:outline-none focus:border-[#004494]" placeholder="Cola aqui o JSON da resposta da IA"></textarea>
             <button onclick="aplicarResposta()" class="w-full bg-green-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-green-700 transition">✅ Aplicar resposta ao CV</button>
+            <button type="button" onclick="aplicarTraducao()" class="w-full bg-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-indigo-700 transition mt-2">Aplicar tradução ao CV</button>
 
             <div id="aiResultBox" class="hidden flex-col mt-2 border-t pt-3" role="status" aria-live="polite">
                 <div id="aiOutputText" class="w-full text-xs p-3 bg-gray-50 rounded-lg whitespace-pre-wrap text-gray-700"></div>

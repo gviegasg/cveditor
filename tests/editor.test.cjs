@@ -37,14 +37,14 @@ function element() {
     };
 }
 
-function editor({ width = 300, height = 400 } = {}) {
+function editor({ width = 300, height = 400, sessionData = new Map() } = {}) {
     let now = 0;
     const ids = ['respostaInput', 'cargoAlvo', 'resumoTexto', 'cv-sheet', 'editorStatus', 'aiPanel',
         'aiOutputText', 'aiResultBox', 'marginControl', 'fontControl', 'fontSizeControl', 'cvPhoto',
         'includePhoto', 'photoColumn', 'personalData', 'controlStatus', 'sessionWarning', 'pageWarning',
         'cvAtualInput', 'cvImportStatus', 'jobDescriptionInput', 'promptOutput', 'cvFileUpload', 'jobFileUpload', 'photoUpload',
         'promptBox', 'languageControl', 'feedbackDialog', 'donationOffer', 'donationLink', 'feedbackAfterPdf', 'feedbackFooter',
-        'btnPdf', 'pdfStatus'];
+        'btnPdf', 'pdfStatus', 'saveSession', 'saveStatus', 'pdfCount', 'interfaceLanguage'];
     const elements = Object.fromEntries(ids.map(id => [id, element()]));
     Object.assign(elements.feedbackDialog, {
         open: false,
@@ -66,6 +66,8 @@ function editor({ width = 300, height = 400 } = {}) {
     elements.fontControl.value = 'Arial, Helvetica, sans-serif';
     elements.fontSizeControl.value = '10';
     elements.languageControl.value = 'pt-PT';
+    elements.interfaceLanguage.value = 'pt-BR';
+    elements.pdfCount.textContent = '0';
     const storage = new Map();
     const clickedLinks = [];
     const context = vm.createContext({
@@ -83,6 +85,11 @@ function editor({ width = 300, height = 400 } = {}) {
             getItem(key) { return storage.get(key) || null; },
             removeItem(key) { storage.delete(key); }
         },
+        sessionStorage: {
+            getItem(key) { return sessionData.get(key) ?? null; },
+            setItem(key, value) { sessionData.set(key, String(value)); },
+            removeItem(key) { sessionData.delete(key); }
+        },
         Image: class {
             constructor() { this.naturalWidth = width; this.naturalHeight = height; }
             set src(value) { this.onload(); }
@@ -99,7 +106,7 @@ function editor({ width = 300, height = 400 } = {}) {
     vm.runInContext(script, context);
     context.verificarPagina = () => false;
     context.ajustarEntradas = () => {};
-    return { context, elements, fields, labels, storage, clickedLinks, setTime(value) { now = value; } };
+    return { context, elements, fields, labels, storage, sessionData, clickedLinks, setTime(value) { now = value; } };
 }
 
 function resposta() {
@@ -390,6 +397,134 @@ test('idioma da interface traduz mensagens e prompt sem alterar idioma do currí
     assert.equal(elements.languageControl.value, 'pt-BR');
 });
 
+test('sessão optativa recupera dados nesta aba e desmarcar remove a cópia', async () => {
+    const saved = new Map();
+    const first = editor({ sessionData: saved });
+    first.setTime(1000);
+    first.context.registrarAtividade();
+    first.fields[0].textContent = 'Nome de teste';
+    first.elements.resumoTexto.textContent = 'Resumo de teste';
+    first.elements.cvAtualInput.value = 'Texto no assistente';
+    first.elements.jobDescriptionInput.value = 'Vaga de teste';
+    first.elements.marginControl.value = '8';
+    first.elements.interfaceLanguage.value = 'es';
+    vm.runInContext("photoData = 'data:image/png;base64,iVBORw0KGgo='", first.context);
+    first.elements.includePhoto.checked = true;
+    first.elements.saveSession.checked = true;
+    first.context.alterarGravacaoSessao();
+    assert.ok(saved.has('cveditor_session_v1'));
+
+    const second = editor({ sessionData: saved });
+    second.setTime(2000);
+    await second.context.restaurarSessao();
+    assert.equal(second.fields[0].textContent, 'Nome de teste');
+    assert.equal(second.elements.resumoTexto.textContent, 'Resumo de teste');
+    assert.equal(second.elements.cvAtualInput.value, 'Texto no assistente');
+    assert.equal(second.elements.jobDescriptionInput.value, 'Vaga de teste');
+    assert.equal(second.elements.marginControl.value, 8);
+    assert.equal(second.elements.interfaceLanguage.value, 'es');
+    assert.equal(second.elements.cvPhoto.src, 'data:image/png;base64,iVBORw0KGgo=');
+    assert.equal(second.elements.saveSession.checked, true);
+
+    second.elements.saveSession.checked = false;
+    second.context.alterarGravacaoSessao();
+    assert.equal(saved.has('cveditor_session_v1'), false);
+    assert.equal(second.fields[0].textContent, 'Nome de teste');
+});
+
+test('sessão expirada não recupera dados e falha de armazenamento avisa sem manter cópia desatualizada', async () => {
+    const current = editor();
+    current.setTime(1000);
+    current.context.registrarAtividade();
+    current.elements.saveSession.checked = true;
+    current.fields[0].textContent = 'Dados salvos';
+    current.context.guardarDadosSessao();
+    current.context.sessionStorage.setItem = () => { throw new Error('quota'); };
+    current.fields[0].textContent = 'Edição recente';
+    current.context.guardarDadosSessao();
+    assert.equal(current.elements.saveSession.checked, false);
+    assert.equal(current.sessionData.has('cveditor_session_v1'), false);
+    assert.match(current.elements.saveStatus.textContent, /Não foi possível salvar/);
+    assert.equal(current.fields[0].textContent, 'Edição recente');
+
+    const expiredData = new Map([
+        ['cveditor_session_v1', '{}'],
+        ['cveditor_session_activity', '1000'],
+        ['cveditor_session_pdf_count', '2']
+    ]);
+    const expired = editor({ sessionData: expiredData });
+    expired.setTime(1000 + 2 * 60 * 60 * 1000);
+    await expired.context.restaurarSessao();
+    assert.equal(expiredData.size, 0);
+    assert.equal(expired.elements.saveSession.checked, false);
+});
+
+test('recuperação pendente não substitui edições recentes', async () => {
+    const saved = editor();
+    saved.setTime(1000);
+    saved.context.registrarAtividade();
+    saved.elements.saveSession.checked = true;
+    saved.context.guardarDadosSessao();
+    const current = editor({ sessionData: saved.sessionData });
+    current.setTime(2000);
+    let finish;
+    current.context.validateDraft = () => new Promise(resolve => { finish = resolve; });
+    const restoring = current.context.restaurarSessao();
+    current.fields[0].textContent = 'Edição recente';
+    vm.runInContext('dirty = true', current.context);
+    finish();
+    await restoring;
+    assert.equal(current.fields[0].textContent, 'Edição recente');
+    assert.match(current.elements.saveStatus.textContent, /não foi substituído/);
+});
+
+test('tradução manual aplica todos os campos solicitados e preserva dados pessoais', () => {
+    const { context, elements, fields } = editor();
+    const field = key => fields.find(item => item.dataset.field === key);
+    field('nome').textContent = 'Nome privado';
+    field('email').textContent = 'privado@example.test';
+    field('morada').textContent = 'Brasil';
+    field('cargo').textContent = 'Analista';
+    field('resumo').textContent = 'Resumo original';
+    field('experiencia1Detalhes').textContent = 'Resultados';
+    field('educacao2').textContent = 'Formação';
+    elements.languageControl.value = 'en';
+    context.gerarPromptTraducao();
+    assert.match(elements.promptOutput.value, /inglês/);
+    assert.ok(!elements.promptOutput.value.includes('Nome privado'));
+    assert.ok(!elements.promptOutput.value.includes('privado@example.test'));
+    const translated = { cargo: 'Analyst', morada: 'Brazil', resumo: 'Original summary', experiencia1Detalhes: 'Results', educacao2: 'Education' };
+    elements.respostaInput.value = `\`\`\`json\n${JSON.stringify(translated)}\n\`\`\``;
+    context.aplicarTraducao();
+    for (const [key, value] of Object.entries(translated)) assert.equal(field(key).textContent, value);
+    assert.equal(field('nome').textContent, 'Nome privado');
+    assert.equal(field('email').textContent, 'privado@example.test');
+});
+
+test('tradução rejeita respostas incompletas, mudanças posteriores e cancelamento sem alterar o currículo', () => {
+    const { context, elements } = editor();
+    elements.cargoAlvo.textContent = 'Cargo original';
+    elements.resumoTexto.textContent = 'Resumo original';
+    context.gerarPromptTraducao();
+    elements.respostaInput.value = JSON.stringify({ cargo: 'Novo cargo' });
+    context.aplicarTraducao();
+    assert.equal(elements.cargoAlvo.textContent, 'Cargo original');
+    assert.match(elements.aiOutputText.textContent, /exatamente os campos/);
+    elements.respostaInput.value = JSON.stringify({ cargo: 'Novo cargo', resumo: 'Novo resumo' });
+    context.confirm = () => false;
+    context.aplicarTraducao();
+    assert.equal(elements.cargoAlvo.textContent, 'Cargo original');
+    context.confirm = () => true;
+    elements.resumoTexto.textContent = 'Edição recente';
+    context.aplicarTraducao();
+    assert.equal(elements.cargoAlvo.textContent, 'Cargo original');
+    assert.match(elements.aiOutputText.textContent, /mudou desde/);
+    context.gerarPromptTraducao();
+    elements.languageControl.value = 'en';
+    context.aplicarTraducao();
+    assert.match(elements.aiOutputText.textContent, /mudou desde/);
+});
+
 test('baixar PDF mantém o currículo e usa um link que não substitui a aba do editor', async () => {
     const { context, elements, fields } = editor();
     const sheet = elements['cv-sheet'];
@@ -434,6 +569,8 @@ test('baixar PDF mantém o currículo e usa um link que não substitui a aba do 
     assert.equal(elements.btnPdf.disabled, false);
     assert.deepEqual(elements.btnPdf.childNodes, [original]);
     assert.equal(elements.feedbackDialog.open, true);
+    assert.equal(elements.pdfCount.textContent, '1');
+    assert.equal(context.sessionStorage.getItem('cveditor_session_pdf_count'), '1');
 });
 
 test('sem download direto, mostra o aviso junto ao botão e não altera o currículo', async () => {
@@ -450,6 +587,24 @@ test('sem download direto, mostra o aviso junto ao botão e não altera o currí
     assert.equal(fields[0].textContent, 'Nome preservado');
     assert.match(elements.pdfStatus.textContent, /download direto não está disponível.*impressão do navegador/);
     assert.equal(elements.feedbackDialog.open, false);
+    assert.equal(elements.pdfCount.textContent, '0');
+});
+
+test('contador é local à sessão, recupera após atualização e expira após inatividade', async () => {
+    const first = editor();
+    first.setTime(1000);
+    first.context.registrarAtividade();
+    first.context.contarPDF();
+    first.context.contarPDF();
+    const second = editor({ sessionData: first.sessionData });
+    second.setTime(2000);
+    await second.context.restaurarSessao();
+    assert.equal(second.elements.pdfCount.textContent, '2');
+    assert.equal(second.elements.saveSession.checked, false);
+    second.setTime(1000 + 2 * 60 * 60 * 1000);
+    second.context.scheduleSession();
+    assert.equal(second.elements.pdfCount.textContent, '0');
+    assert.equal(second.sessionData.has('cveditor_session_pdf_count'), false);
 });
 
 test('feedback aparece após PDF e o convite de apoio exige link HTTPS', () => {

@@ -7,19 +7,22 @@ Uma escrita clara e experiências relevantes para a vaga podem ajudar a chamar a
 
 ## Utilização
 
-Acede à versão online ou abre `index.html` num navegador moderno. A página inicial explica o processo e o editor está logo abaixo. Os textos em cinzento nos campos são orientações: não fazem parte do CV impresso. Podes preparar e guardar o texto num bloco de notas ou rascunho de e-mail antes de preencher o editor, pois este não guarda os dados automaticamente. Em telas pequenas, a edição é adaptada ao ecrã; o PDF e a impressão mantêm o formato A4. A orientação horizontal pode facilitar o preenchimento.
+Acede à versão online ou abre `index.html` num navegador moderno. A página inicial explica o processo e o editor está logo abaixo. Os textos em cinzento nos campos são orientações: não fazem parte do CV impresso. Guarda também o texto num bloco de notas ou rascunho de e-mail, pois a recuperação opcional só dura a sessão. Em telas pequenas, a edição é adaptada ao ecrã; o PDF e a impressão mantêm o formato A4. A orientação horizontal pode facilitar o preenchimento.
 
 1. Preenche os campos do currículo. O editor começa com seis competências, três experiências e três formações; os controlos permitem adicionar ou remover experiências e formações (até 20 por secção).
 2. Opcionalmente, escolhe uma fotografia JPEG ou PNG de **pelo menos 300 × 400 pixels**, com **até 5 MB**. A imagem é recortada verticalmente. Podes desmarcar **Incluir foto no CV** antes de descarregar o PDF.
 3. Ajusta a margem, a fonte e o tamanho diretamente nos controlos do editor. Se o conteúdo exceder uma página A4, surge um aviso; revê também a pré-visualização do navegador.
-4. Usa **Descarregar PDF** (no canto superior direito) para gerar o documento A4. O botão fica acessível enquanto percorres a página e o currículo continua editável na mesma aba após o download. O PDF é gerado a partir de uma imagem e depende da biblioteca carregada pela internet. Se precisares de um PDF com texto selecionável, usa a opção de impressão do próprio navegador. O PDF não pode ser usado para retomar a edição depois de terminar a sessão.
-5. Se precisares de recomeçar, usa **Limpar CV**, abaixo da folha. O editor só apaga os dados da sessão após a tua confirmação.
+4. Opcionalmente, marca **Guardar os dados nesta aba durante a sessão** para recuperá-los após atualizar a página. O aviso junto à opção indica se a gravação falhou.
+5. Usa **Descarregar PDF** (no canto superior direito) para gerar o documento A4. O botão fica acessível enquanto percorres a página e o currículo continua editável na mesma aba após o download. O contador mostra downloads iniciados nesta sessão, não um total global nem arquivos cuja gravação no dispositivo foi confirmada. A impressão do navegador não é contada. O PDF é gerado a partir de uma imagem e depende da biblioteca carregada pela internet. Se precisares de um PDF com texto selecionável, usa a opção de impressão do próprio navegador. O PDF não pode ser usado para retomar a edição depois de terminar a sessão.
+6. Se precisares de recomeçar, usa **Limpar CV**, abaixo da folha. O editor só apaga os dados da sessão após a tua confirmação.
 
-A página começa em português do Brasil e oferece português de Portugal, espanhol e inglês no seletor do cabeçalho. O idioma da página e o do CV são independentes; ambos começam em português do Brasil numa sessão nova. O idioma do CV altera os títulos e as orientações, mas **não traduz o texto escrito**. Escreve ou revê os teus dados no idioma escolhido.
+A página começa em português do Brasil e oferece português de Portugal, espanhol e inglês no seletor do cabeçalho. O idioma da página e o do CV são independentes; ambos começam em português do Brasil numa sessão nova. O idioma do CV altera os títulos e as orientações, mas **não traduz automaticamente o texto escrito**. Podes usar o fluxo manual de tradução no assistente, descrito abaixo.
 
 ## Privacidade e duração da sessão
 
-O editor não grava o CV automaticamente nem o envia para um servidor. O conteúdo é mantido na memória da página e é descartado quando ela é atualizada ou fechada, ou após **duas horas de inatividade**. Ao regressar a uma página suspensa, o prazo de inatividade é verificado. Guarda o texto noutro lugar antes de sair; ficheiros de sessão de versões anteriores não podem ser importados.
+O editor não envia o CV para um servidor. Por padrão, os dados ficam na memória e são descartados ao atualizar ou fechar a página, ou após **duas horas de inatividade**. Com a opção de recuperação marcada, o CV, a fotografia, os ajustes, os textos de currículo e vaga e a resposta no assistente são guardados no armazenamento de sessão do navegador, para recuperar após atualização na mesma aba. O prompt gerado deve ser criado novamente após atualizar. Ao desmarcar, a cópia guardada é removida sem apagar o conteúdo atualmente na página; **Limpar CV** apaga também a cópia.
+
+Esse armazenamento normalmente termina ao fechar a aba e também expira após duas horas de inatividade, mas alguns navegadores podem restaurar abas e os seus dados após o fecho ou duplicá-los numa nova aba. Em dispositivos partilhados, desmarca a opção antes de sair. O armazenamento pode falhar ou exceder a quota do navegador, especialmente com fotografias; nesse caso aparece um aviso e a opção é desativada. Guarda o texto noutro lugar antes de sair. O contador de downloads e a hora da última atividade são guardados separadamente na sessão da aba, mesmo sem marcar a opção. Ao regressar a uma página suspensa, o prazo de inatividade é verificado.
 
 O PDF é um ficheiro no dispositivo do utilizador: não é apagado pelo editor e pode conter dados pessoais. Guarda-o num local seguro. Ao copiar o prompt ou enviá-lo a um serviço de IA, os dados incluídos ficam na área de transferência ou são partilhados com esse serviço. A biblioteca de PDF é carregada de um CDN, que pode receber dados de ligação, como o endereço IP; o navegador verifica a integridade da versão utilizada.
 
@@ -35,6 +38,13 @@ O painel ✨ gera prompts sem chave API:
 4. Revê os resultados: apenas o cargo, o resumo e as seis competências são substituídos. Nome, contactos, experiência, formação e fotografia mantêm-se.
 
 A resposta de adaptação precisa de `cargo`, `resumo` e exatamente seis `competencias`, cada uma com `titulo` e `descricao`. Um bloco de código à volta do JSON é aceite. O utilizador deve confirmar a veracidade de qualquer conteúdo gerado por IA.
+
+### Tradução do texto
+
+1. Seleciona o idioma de destino em **Idioma do CV** e, no assistente ✨, escolhe **Prompt: Traduzir texto do CV**.
+2. Revê e copia o prompt para o chat de IA que escolheres. Ele inclui o endereço, o cargo e os campos profissionais preenchidos, inclusive experiências e formações adicionais. Os campos de nome, e-mail, telefone e fotografia não são incluídos, mas outros campos podem conter dados pessoais. O serviço de IA recebe o conteúdo que escolheres enviar.
+3. Cola a resposta JSON no passo 4 e escolhe **Aplicar tradução ao CV**. A aplicação pede confirmação e valida todos os campos antes de alterar o documento. Se mudares o CV ou o idioma depois de gerar o prompt, gera um novo para evitar substituir edições. Após uma atualização, também é necessário gerar o prompt novamente.
+4. Revê a tradução e os factos: a qualidade depende do serviço de IA escolhido. A alteração de idioma, por si só, não traduz nem envia os dados automaticamente.
 
 ## Feedback e contribuições voluntárias
 
