@@ -2,6 +2,7 @@ const SESSION_LIMIT = 2 * 60 * 60 * 1000;
 const SESSION_WARNING = 5 * 60 * 1000;
 const PHOTO_LIMIT = 5 * 1024 * 1024;
 const TEXT_FILE_LIMIT = 5 * 1024 * 1024;
+const BACKUP_FILE_LIMIT = 15 * 1024 * 1024;
 const LEGACY_HTML_LIMIT = 32 * 1024 * 1024;
 const LEGACY_HTML = 'cv_editor_html';
 const LEGACY_PHOTO = 'cv_editor_foto';
@@ -10,10 +11,10 @@ const SESSION_ACTIVITY = 'cveditor_session_activity';
 const SESSION_PDF_COUNT = 'cveditor_session_pdf_count';
 const SESSION_TEXT_INPUTS = ['cvAtualInput', 'jobDescriptionInput', 'respostaInput'];
 const MAX_ENTRIES = 20;
+const MAX_UNDO = 20;
 const DONATION_URL = '';
 const FEEDBACK_EMAIL = 'cveditorweb@gmail.com';
-const BASE_FIELDS = ['nome', 'cargo', 'morada', 'email', 'telefone', 'resumo',
-    ...Array.from({ length: 6 }, (_, index) => `competencia${index + 1}`)];
+const BASE_FIELDS = ['nome', 'cargo', 'morada', 'email', 'telefone', 'resumo'];
 const FONTS = [
     'Arial, Helvetica, sans-serif',
     'Calibri, Arial, sans-serif',
@@ -87,8 +88,18 @@ const CV_LANGUAGES = {
     }
 };
 
+const ACTIVITY_SAVE_THROTTLE = 15 * 1000;
+const PAGINATION_DEBOUNCE = 150;
+const VENDOR_SCRIPTS = {
+    mammoth: 'vendor/mammoth.browser.js',
+    docx: 'vendor/docx.browser.js',
+    PDFLib: 'vendor/pdf-lib.browser.js'
+};
+
 let lastActivity = Date.now();
+let lastPersistedActivity = -Infinity;
 let sessionTimer;
+let pageCheckTimer;
 let dirty = false;
 let photoData = null;
 let sessionRevision = 0;
@@ -97,7 +108,40 @@ let sessionSaveTimer;
 let restoringSession = false;
 let pdfCount = 0;
 let translationRequest = null;
+let activeProfileId = '';
+let pendingImport = null;
+let pendingAiApply = null;
+const undoStack = [];
+const redoStack = [];
+const vendorLoadPromises = Object.create(null);
 const textFileRevisions = Object.create(null);
+
+function carregarBiblioteca(globalName) {
+    if (typeof globalThis[globalName] !== 'undefined') {
+        return Promise.resolve(globalThis[globalName]);
+    }
+    const src = VENDOR_SCRIPTS[globalName];
+    if (!src || typeof document === 'undefined' || !document.head || typeof document.createElement !== 'function') {
+        return Promise.resolve(null);
+    }
+    if (vendorLoadPromises[globalName]) return vendorLoadPromises[globalName];
+    vendorLoadPromises[globalName] = new Promise(resolve => {
+        const scriptEl = document.createElement('script');
+        scriptEl.src = src;
+        scriptEl.async = true;
+        scriptEl.onload = () => resolve(typeof globalThis[globalName] !== 'undefined' ? globalThis[globalName] : null);
+        scriptEl.onerror = () => {
+            delete vendorLoadPromises[globalName];
+            resolve(null);
+        };
+        document.head.appendChild(scriptEl);
+    });
+    return vendorLoadPromises[globalName];
+}
+
+function hasIndexedDB() {
+    return typeof CVStorage !== 'undefined' && CVStorage.isAvailable();
+}
 
 function checkSession(revision) {
     if (Date.now() - lastActivity >= SESSION_LIMIT) scheduleSession();
@@ -106,6 +150,12 @@ function checkSession(revision) {
 
 function status(texto) {
     mostrarMensagem(document.getElementById('controlStatus'), texto);
+}
+
+function backupStatus(texto) {
+    const node = document.getElementById('backupStatus');
+    if (node) mostrarMensagem(node, texto);
+    else status(texto);
 }
 
 function fields() {
@@ -137,9 +187,10 @@ function textoProfissionalDoEditor(idioma) {
     ].filter(([, text]) => text).map(([label, text]) => `${label}\n${text}`).join('\n\n');
 }
 
-function fieldKeys(experiences, education) {
+function fieldKeys(skills, experiences, education) {
     return [
         ...BASE_FIELDS,
+        ...Array.from({ length: skills }, (_, index) => `competencia${index + 1}`),
         ...Array.from({ length: experiences }, (_, index) =>
             ['Cargo', 'Data', 'Empresa', 'Detalhes'].map(suffix => `experiencia${index + 1}${suffix}`)).flat(),
         ...Array.from({ length: education }, (_, index) => `educacao${index + 1}`)
@@ -149,66 +200,198 @@ function fieldKeys(experiences, education) {
 function entryCounts(data) {
     const keys = Object.keys(data);
     const count = pattern => Math.max(0, ...keys.map(key => Number(key.match(pattern)?.[1] || 0)));
+    const skills = count(/^competencia(\d+)$/);
     const experiences = count(/^experiencia(\d+)(?:Cargo|Data|Empresa|Detalhes)$/);
     const education = count(/^educacao(\d+)$/);
-    if (experiences < 1 || experiences > MAX_ENTRIES || education < 1 || education > MAX_ENTRIES) {
-        throw new Error('Os dados devem ter entre 1 e 20 experiências e formações.');
+    if (skills < 1 || skills > MAX_ENTRIES ||
+        experiences < 1 || experiences > MAX_ENTRIES ||
+        education < 1 || education > MAX_ENTRIES) {
+        throw new Error('Os dados devem ter entre 1 e 20 competências, experiências e formações.');
     }
-    const expected = fieldKeys(experiences, education);
+    const expected = fieldKeys(skills, experiences, education);
     if (keys.length !== expected.length ||
         expected.some(key => typeof data[key] !== 'string' || data[key].length > 100000)) {
         throw new Error('Os dados não contêm todos os campos esperados.');
     }
-    return { experiences, education };
+    return { skills, experiences, education };
 }
 
 function listaEntrada(tipo) {
-    return document.getElementById(tipo === 'experiencia' ? 'experienceList' : 'educationList');
+    const map = {
+        competencia: 'competenciasGrid',
+        experiencia: 'experienceList',
+        educacao: 'educationList'
+    };
+    return document.getElementById(map[tipo]);
 }
 
 function acrescentarEntrada(tipo) {
     const list = listaEntrada(tipo);
     const number = list.children.length + 1;
     const clone = list.firstElementChild.cloneNode(true);
-    const editable = tipo === 'experiencia' ? clone.querySelectorAll('[data-field]') : [clone];
+    const found = typeof clone.querySelectorAll === 'function' ? [...clone.querySelectorAll('[data-field]')] : [];
+    const editable = found.length ? found : [clone];
     for (const field of editable) {
         field.dataset.field = field.dataset.field.replace(new RegExp(`^${tipo}\\d+`), tipo + number);
-        field.setAttribute('aria-label', field.getAttribute('aria-label').replace(/\d+$/, number));
+        const aria = field.getAttribute('aria-label') || '';
+        field.setAttribute('aria-label', aria.replace(/\d+$/, number));
         field.textContent = '';
     }
     list.appendChild(clone);
+    const idioma = document.getElementById('languageControl')?.value;
+    if (idioma && Object.hasOwn(CV_LANGUAGES, idioma)) aplicarIdioma(idioma);
 }
 
-function ajustarEntradas(experiences, education) {
-    for (const [tipo, count] of [['experiencia', experiences], ['educacao', education]]) {
+function renumerarEntradas(tipo) {
+    const list = listaEntrada(tipo);
+    if (!list) return;
+    const items = [...list.children].filter(child => !child.getAttribute || !child.getAttribute('data-page-break'));
+    items.forEach((item, idx) => {
+        const number = idx + 1;
+        const found = typeof item.querySelectorAll === 'function' ? [...item.querySelectorAll('[data-field]')] : [];
+        const editable = found.length ? found : [item];
+        for (const field of editable) {
+            if (!field.dataset || !field.dataset.field) continue;
+            field.dataset.field = field.dataset.field.replace(new RegExp(`^${tipo}\\d+`), tipo + number);
+            const aria = field.getAttribute('aria-label') || '';
+            field.setAttribute('aria-label', aria.replace(/\d+$/, number));
+        }
+    });
+    const idioma = document.getElementById('languageControl')?.value;
+    if (idioma && Object.hasOwn(CV_LANGUAGES, idioma)) aplicarIdioma(idioma);
+}
+
+function moverEntrada(tipo, index, delta) {
+    limparQuebrasPreview();
+    const list = listaEntrada(tipo);
+    const suffixes = tipo === 'experiencia' ? ['Cargo', 'Data', 'Empresa', 'Detalhes'] : [''];
+    if (list && list.children && list.children.length > 0) {
+        const items = [...list.children];
+        const target = index + delta;
+        if (index < 0 || index >= items.length || target < 0 || target >= items.length) return false;
+        salvarSnapshotUndo();
+        if (delta < 0) {
+            list.insertBefore(items[index], items[target]);
+        } else {
+            list.insertBefore(items[target], items[index]);
+        }
+        renumerarEntradas(tipo);
+    } else {
+        const atuais = currentFields();
+        const counts = entryCounts(atuais);
+        const total = tipo === 'competencia' ? counts.skills : (tipo === 'experiencia' ? counts.experiences : counts.education);
+        const target = index + delta;
+        if (index < 0 || index >= total || target < 0 || target >= total) return false;
+        salvarSnapshotUndo();
+        for (const suffix of suffixes) {
+            const keyA = `${tipo}${index + 1}${suffix}`;
+            const keyB = `${tipo}${target + 1}${suffix}`;
+            const fieldA = document.querySelector(`[data-field="${keyA}"]`);
+            const fieldB = document.querySelector(`[data-field="${keyB}"]`);
+            if (fieldA && fieldB) {
+                const tmp = fieldA.innerText;
+                fieldA.innerText = fieldB.innerText;
+                fieldB.innerText = tmp;
+            }
+        }
+    }
+    dirty = true;
+    verificarPagina();
+    agendarGravacaoSessao();
+    status('Entrada movida.');
+    return true;
+}
+
+function removerEntradaPorIndice(tipo, index) {
+    limparQuebrasPreview();
+    const list = listaEntrada(tipo);
+    const suffixes = tipo === 'experiencia' ? ['Cargo', 'Data', 'Empresa', 'Detalhes'] : [''];
+    if (list && list.children && list.children.length > 0) {
+        const items = [...list.children];
+        if (items.length <= 1) {
+            status('⚠️ Mantém pelo menos uma entrada nesta secção.');
+            return false;
+        }
+        if (index < 0 || index >= items.length) return false;
+        salvarSnapshotUndo();
+        items[index].remove();
+        renumerarEntradas(tipo);
+    } else {
+        const atuais = currentFields();
+        const counts = entryCounts(atuais);
+        const total = tipo === 'competencia' ? counts.skills : (tipo === 'experiencia' ? counts.experiences : counts.education);
+        if (total <= 1) {
+            status('⚠️ Mantém pelo menos uma entrada nesta secção.');
+            return false;
+        }
+        if (index < 0 || index >= total) return false;
+        salvarSnapshotUndo();
+        for (let i = index + 1; i < total; i++) {
+            for (const suffix of suffixes) {
+                const cur = document.querySelector(`[data-field="${tipo}${i}${suffix}"]`);
+                const next = document.querySelector(`[data-field="${tipo}${i + 1}${suffix}"]`);
+                if (cur && next) cur.innerText = next.innerText;
+            }
+        }
+        ajustarEntradas(
+            tipo === 'competencia' ? counts.skills - 1 : counts.skills,
+            tipo === 'experiencia' ? counts.experiences - 1 : counts.experiences,
+            tipo === 'educacao' ? counts.education - 1 : counts.education
+        );
+    }
+    dirty = true;
+    verificarPagina();
+    agendarGravacaoSessao();
+    status('Entrada removida.');
+    return true;
+}
+
+function ajustarEntradas(skills, experiences, education) {
+    limparQuebrasPreview();
+    for (const [tipo, count] of [['competencia', skills], ['experiencia', experiences], ['educacao', education]]) {
         const list = listaEntrada(tipo);
+        if (!list) continue;
         while (list.children.length > count) list.lastElementChild.remove();
         while (list.children.length < count) acrescentarEntrada(tipo);
     }
 }
 
 function adicionarEntrada(tipo) {
-    if (listaEntrada(tipo).children.length >= MAX_ENTRIES) {
+    const list = listaEntrada(tipo);
+    if (!list) return;
+    if (list.children.length >= MAX_ENTRIES) {
         status('⚠️ O limite é de 20 entradas por secção.');
         return;
     }
     acrescentarEntrada(tipo);
     dirty = true;
     verificarPagina();
-    status(tipo === 'experiencia' ? 'Experiência adicionada ao CV.' : 'Formação adicionada ao CV.');
+    agendarGravacaoSessao();
+    const messages = {
+        competencia: 'Competência adicionada ao CV.',
+        experiencia: 'Experiência adicionada ao CV.',
+        educacao: 'Formação adicionada ao CV.'
+    };
+    status(messages[tipo] || 'Entrada adicionada ao CV.');
 }
 
 function removerEntrada(tipo) {
+    limparQuebrasPreview();
     const list = listaEntrada(tipo);
+    if (!list) return;
     if (list.children.length <= 1) {
         status('⚠️ Mantém pelo menos uma entrada nesta secção.');
         return;
     }
     const last = list.lastElementChild;
-    if (last.innerText.trim() && !confirm(traduzirMensagem('Remover a última entrada e os seus dados?'))) return;
+    const textContent = [...(typeof last.querySelectorAll === 'function' ? last.querySelectorAll('[data-field]') : [last])]
+        .map(f => f.innerText.trim()).join('');
+    if (textContent && !confirm(traduzirMensagem('Remover a última entrada e os seus dados?'))) return;
+    salvarSnapshotUndo();
     last.remove();
     dirty = true;
     verificarPagina();
+    agendarGravacaoSessao();
     status('Última entrada removida.');
 }
 
@@ -244,12 +427,16 @@ function aplicarIdioma(idioma) {
         const experience = key.match(/^experiencia(\d+)(Cargo|Data|Empresa|Detalhes)$/);
         const education = key.match(/^educacao(\d+)$/);
         let instructions = text.fields[key];
-        if (skill) instructions = [text.skills[Number(skill[1]) - 1], `${text.skillLabel} ${skill[1]}`];
+        if (skill) {
+            const idx = (Number(skill[1]) - 1) % text.skills.length;
+            instructions = [text.skills[idx], `${text.skillLabel} ${skill[1]}`];
+        }
         if (experience) {
             const [placeholder, label] = text.experience[experience[2]];
             instructions = [placeholder, `${label} ${experience[1]}`];
         }
         if (education) instructions = [text.education[0], `${text.education[1]} ${education[1]}`];
+        if (!instructions) continue;
         field.dataset.placeholder = instructions[0];
         field.setAttribute('aria-label', instructions[1]);
     }
@@ -280,8 +467,26 @@ function atualizarConfiguracao() {
     }
 }
 
-function verificarPagina() {
+function limparQuebrasPreview() {
     const sheet = document.getElementById('cv-sheet');
+    if (!sheet || typeof sheet.querySelectorAll !== 'function') return;
+    for (const node of [...sheet.querySelectorAll('[data-page-break]')]) {
+        if (typeof node.remove === 'function') node.remove();
+    }
+    if (sheet.style) sheet.style.minHeight = '';
+}
+
+function agendarVerificacaoPagina() {
+    clearTimeout(pageCheckTimer);
+    pageCheckTimer = setTimeout(() => { verificarPagina(); }, PAGINATION_DEBOUNCE);
+}
+
+function verificarPagina() {
+    clearTimeout(pageCheckTimer);
+    const sheet = document.getElementById('cv-sheet');
+    if (!sheet || typeof sheet.cloneNode !== 'function') return false;
+    limparQuebrasPreview();
+
     const clone = sheet.cloneNode(true);
     clone.classList.add('exporting');
     Object.assign(clone.style, {
@@ -291,11 +496,74 @@ function verificarPagina() {
     const page = document.createElement('div');
     Object.assign(page.style, { position: 'fixed', visibility: 'hidden', height: '297mm' });
     document.body.append(clone, page);
-    const overflow = clone.getBoundingClientRect().height > page.getBoundingClientRect().height ||
-        clone.scrollWidth > clone.clientWidth;
+    const cloneHeight = clone.getBoundingClientRect().height;
+    const pageHeight = page.getBoundingClientRect().height;
+    const horizontalOverflow = clone.scrollWidth > clone.clientWidth;
+    const overflow = cloneHeight > pageHeight + 1 || horizontalOverflow;
     clone.remove();
     page.remove();
-    document.getElementById('pageWarning').classList.toggle('hidden', !overflow);
+
+    const warning = document.getElementById('pageWarning');
+    if (warning) warning.classList.toggle('hidden', !overflow);
+
+    // Renderizar quebras visuais de página A4 em pré-visualização desktop sem cortar blocos
+    if (overflow && pageHeight > 0 && !sheet.classList.contains('exporting') &&
+        typeof sheet.getBoundingClientRect === 'function' &&
+        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        const sheetRect = sheet.getBoundingClientRect();
+        if (sheetRect.width >= 500) {
+            const marginPx = parseFloat(window.getComputedStyle(sheet).paddingTop) || 0;
+            const usableHeight = pageHeight - 2 * marginPx;
+            const atomicBlocks = [
+                ...sheet.querySelectorAll('#experienceList > div, #educationList > div, #educationList > p')
+            ];
+            let currentPage = 1;
+            for (const block of atomicBlocks) {
+                const sTop = sheet.getBoundingClientRect().top;
+                const rect = block.getBoundingClientRect();
+                const blockTop = rect.top - sTop;
+                const blockBottom = rect.bottom - sTop;
+                const blockH = rect.height;
+                while (blockTop >= currentPage * pageHeight) currentPage++;
+                const pageLimit = currentPage * pageHeight - marginPx;
+                if (blockBottom > pageLimit && blockH <= usableHeight && blockTop > (currentPage - 1) * pageHeight + marginPx + 4) {
+                    const isFirstInList = block.previousElementSibling === null &&
+                        (block.parentNode?.id === 'experienceList' || block.parentNode?.id === 'educationList');
+                    const targetBlock = isFirstInList && typeof block.closest === 'function'
+                        ? (block.closest('.grid') || block)
+                        : block;
+                    const targetTop = targetBlock === block ? blockTop : (targetBlock.getBoundingClientRect().top - sTop);
+                    const nextContentStart = currentPage * pageHeight + marginPx;
+                    const spacerHeight = Math.max(0, nextContentStart - targetTop);
+                    if (spacerHeight > 0 && targetBlock.parentNode) {
+                        const spacer = document.createElement('div');
+                        spacer.className = 'cv-page-break-spacer no-print';
+                        spacer.setAttribute('data-page-break', 'true');
+                        spacer.style.height = `${Math.ceil(spacerHeight)}px`;
+                        targetBlock.parentNode.insertBefore(spacer, targetBlock);
+                    }
+                    currentPage++;
+                }
+            }
+
+            const finalHeight = sheet.scrollHeight || sheet.getBoundingClientRect().height;
+            const totalPages = Math.max(1, Math.ceil((finalHeight - 2) / pageHeight));
+            if (totalPages > 1) {
+                sheet.style.minHeight = `${totalPages * 297}mm`;
+                for (let p = 1; p < totalPages; p++) {
+                    const divider = document.createElement('div');
+                    divider.className = 'cv-page-divider no-print';
+                    divider.setAttribute('data-page-break', 'true');
+                    divider.style.top = `${Math.round(p * pageHeight)}px`;
+                    const badge = document.createElement('span');
+                    badge.textContent = `${traduzirTexto('Página')} ${p + 1}`;
+                    divider.appendChild(badge);
+                    sheet.appendChild(divider);
+                }
+            }
+        }
+    }
+
     return overflow;
 }
 
@@ -377,23 +645,118 @@ async function previewImage(event) {
     }
 }
 
-function removerFoto() {
+function removerFoto(recordUndo = true) {
+    if (recordUndo && photoData) salvarSnapshotUndo();
     photoRevision++;
     photoData = null;
     document.getElementById('cvPhoto').removeAttribute('src');
     document.getElementById('includePhoto').checked = false;
     alterarFoto();
+    agendarGravacaoSessao();
     status('Foto removida.');
 }
 
+function capturarEstadoAtual() {
+    const configuracao = sessionSettings();
+    validateSettings(configuracao);
+    const campos = Object.fromEntries(fields().map(field => [field.dataset.field, field.innerText]));
+    entryCounts(campos);
+    return {
+        formato: 'cv-editor',
+        versao: 2,
+        campos,
+        configuracao,
+        idiomaPagina: document.getElementById('interfaceLanguage').value,
+        fotografia: photoData ? { dados: photoData, incluir: document.getElementById('includePhoto').checked } : null,
+        textos: Object.fromEntries(SESSION_TEXT_INPUTS.map(id => [id, document.getElementById(id).value]))
+    };
+}
+
+function atualizarBotaoUndo() {
+    const btnUndo = document.getElementById('btnUndo');
+    if (btnUndo) btnUndo.disabled = undoStack.length === 0;
+    const btnRedo = document.getElementById('btnRedo');
+    if (btnRedo) btnRedo.disabled = redoStack.length === 0;
+}
+
+function salvarSnapshotUndo() {
+    try {
+        const snapshot = capturarEstadoAtual();
+        undoStack.push(snapshot);
+        if (undoStack.length > MAX_UNDO) undoStack.shift();
+        redoStack.length = 0;
+        atualizarBotaoUndo();
+    } catch (error) {
+        console.error('Não foi possível guardar ponto de restauro:', error);
+    }
+}
+
+function desfazerAlteracao() {
+    if (!undoStack.length) {
+        status('⚠️ Não há alterações para desfazer.');
+        return;
+    }
+    try {
+        redoStack.push(capturarEstadoAtual());
+        if (redoStack.length > MAX_UNDO) redoStack.shift();
+    } catch { /* ignora erro ao capturar redo */ }
+    const snapshot = undoStack.pop();
+    applyDraft(snapshot);
+    atualizarBotaoUndo();
+    agendarGravacaoSessao();
+    status('Alteração anterior restaurada.');
+}
+
+function refazerAlteracao() {
+    if (!redoStack.length) {
+        status('⚠️ Não há alterações para refazer.');
+        return;
+    }
+    try {
+        undoStack.push(capturarEstadoAtual());
+        if (undoStack.length > MAX_UNDO) undoStack.shift();
+    } catch { /* ignora erro ao capturar undo */ }
+    const snapshot = redoStack.pop();
+    applyDraft(snapshot);
+    atualizarBotaoUndo();
+    agendarGravacaoSessao();
+    status('Alteração refeita.');
+}
+
+function isEditableTarget(target) {
+    if (!target) return false;
+    const tag = String(target.tagName || '').toUpperCase();
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return true;
+    if (target.isContentEditable) return true;
+    if (typeof target.closest === 'function' && target.closest('[contenteditable="true"]')) return true;
+    return false;
+}
+
+function tratarAtalhosTeclado(event) {
+    if (!event || event.altKey || (!event.ctrlKey && !event.metaKey)) return;
+    if (isEditableTarget(event.target)) return;
+    const key = String(event.key || '').toLowerCase();
+    if (key === 'z' && !event.shiftKey) {
+        if (undoStack.length) {
+            event.preventDefault();
+            desfazerAlteracao();
+        }
+    } else if ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)) {
+        if (redoStack.length) {
+            event.preventDefault();
+            refazerAlteracao();
+        }
+    }
+}
+
 async function validateDraft(draft) {
-    if (!draft || draft.formato !== 'cv-editor' || draft.versao !== 1 ||
+    if (!draft || draft.formato !== 'cv-editor' || ![1, 2].includes(draft.versao) ||
         !draft.campos || typeof draft.campos !== 'object' || Array.isArray(draft.campos)) {
         throw new Error('Os dados antigos não são válidos.');
     }
     entryCounts(draft.campos);
     validateSettings(draft.configuracao);
-    if (draft.fotografia !== null) {
+    if (draft.fotografia !== null && draft.fotografia !== undefined) {
         if (!draft.fotografia || typeof draft.fotografia.incluir !== 'boolean') {
             throw new Error('Os dados da fotografia são inválidos.');
         }
@@ -404,7 +767,7 @@ async function validateDraft(draft) {
 
 function applyDraft(draft) {
     const counts = entryCounts(draft.campos);
-    ajustarEntradas(counts.experiences, counts.education);
+    ajustarEntradas(counts.skills, counts.experiences, counts.education);
     for (const field of fields()) field.innerText = draft.campos[field.dataset.field];
     photoRevision++;
     photoData = draft.fotografia?.dados || null;
@@ -418,38 +781,55 @@ function applyDraft(draft) {
 }
 
 function removerDadosSessao() {
+    let ok = true;
     try {
         sessionStorage.removeItem(SESSION_DRAFT);
-        return true;
     } catch (error) {
         console.error('Não foi possível remover os dados da sessão:', error);
-        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível remover os dados guardados nesta aba. Verifica as definições do navegador.');
-        return false;
+        ok = false;
     }
+    if (hasIndexedDB()) {
+        return CVStorage.deleteSessionDraft().then(() => {
+            if (!ok) {
+                mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível remover os dados guardados nesta aba. Verifica as definições do navegador.');
+            }
+            return ok;
+        }).catch(error => {
+            console.error('Não foi possível remover o rascunho em IndexedDB:', error);
+            mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível remover os dados guardados nesta aba. Verifica as definições do navegador.');
+            return false;
+        });
+    }
+    if (!ok) {
+        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível remover os dados guardados nesta aba. Verifica as definições do navegador.');
+    }
+    return ok;
 }
 
-function guardarDadosSessao() {
+async function guardarDadosSessao() {
     clearTimeout(sessionSaveTimer);
     if (!document.getElementById('saveSession').checked || restoringSession) return;
     try {
-        const configuracao = sessionSettings();
-        validateSettings(configuracao);
-        const draft = {
-            formato: 'cv-editor', versao: 1,
-            campos: Object.fromEntries(fields().map(field => [field.dataset.field, field.innerText])),
-            configuracao,
-            idiomaPagina: document.getElementById('interfaceLanguage').value,
-            fotografia: photoData ? { dados: photoData, incluir: document.getElementById('includePhoto').checked } : null,
-            textos: Object.fromEntries(SESSION_TEXT_INPUTS.map(id => [id, document.getElementById(id).value]))
-        };
-        entryCounts(draft.campos);
-        sessionStorage.setItem(SESSION_DRAFT, JSON.stringify(draft));
-        sessionStorage.setItem(SESSION_ACTIVITY, String(lastActivity));
-        mostrarMensagem(document.getElementById('saveStatus'), 'Dados guardados nesta aba.');
+        const draft = capturarEstadoAtual();
+        if (hasIndexedDB()) {
+            await CVStorage.saveSessionDraft(draft);
+            await CVStorage.setMeta('lastActivity', lastActivity);
+            try {
+                sessionStorage.setItem(SESSION_ACTIVITY, String(lastActivity));
+                sessionStorage.removeItem(SESSION_DRAFT);
+            } catch { /* fallback opcional */ }
+            mostrarMensagem(document.getElementById('saveStatus'), 'Dados guardados localmente neste navegador.');
+        } else {
+            sessionStorage.setItem(SESSION_DRAFT, JSON.stringify(draft));
+            sessionStorage.setItem(SESSION_ACTIVITY, String(lastActivity));
+            mostrarMensagem(document.getElementById('saveStatus'), 'Dados guardados nesta aba.');
+        }
     } catch (error) {
         console.error('Não foi possível guardar a sessão:', error);
         document.getElementById('saveSession').checked = false;
-        if (removerDadosSessao()) {
+        const removed = removerDadosSessao();
+        const ok = removed && typeof removed.then === 'function' ? await removed : removed;
+        if (ok) {
             mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível guardar os dados nesta aba. Mantém a página aberta e guarda o texto noutro lugar.');
         }
     }
@@ -458,43 +838,210 @@ function guardarDadosSessao() {
 function agendarGravacaoSessao() {
     if (!document.getElementById('saveSession').checked || restoringSession) return;
     clearTimeout(sessionSaveTimer);
-    sessionSaveTimer = setTimeout(guardarDadosSessao, 300);
+    sessionSaveTimer = setTimeout(() => { guardarDadosSessao(); }, 300);
 }
 
-function alterarGravacaoSessao() {
+async function alterarGravacaoSessao() {
     clearTimeout(sessionSaveTimer);
     if (document.getElementById('saveSession').checked) {
-        guardarDadosSessao();
-    } else if (removerDadosSessao()) {
-        mostrarMensagem(document.getElementById('saveStatus'), 'Dados guardados removidos desta aba.');
+        await guardarDadosSessao();
+    } else if (await removerDadosSessao()) {
+        mostrarMensagem(document.getElementById('saveStatus'), hasIndexedDB()
+            ? 'Rascunho automático removido deste navegador.'
+            : 'Dados guardados removidos desta aba.');
+    }
+}
+
+async function atualizarListaPerfis() {
+    const select = document.getElementById('profileSelect');
+    if (!select || !hasIndexedDB()) return [];
+    try {
+        const profiles = await CVStorage.listProfiles();
+        const current = activeProfileId;
+        if (typeof select.replaceChildren === 'function') {
+            const defaultOpt = document.createElement('option');
+            defaultOpt.value = '';
+            defaultOpt.textContent = traduzirTexto('Rascunho atual');
+            const options = [defaultOpt];
+            for (const profile of profiles) {
+                const opt = document.createElement('option');
+                opt.value = profile.id;
+                opt.textContent = profile.name;
+                options.push(opt);
+            }
+            select.replaceChildren(...options);
+        }
+        select.value = profiles.some(p => p.id === current) ? current : '';
+        return profiles;
+    } catch (error) {
+        console.error('Não foi possível listar os perfis locais:', error);
+        return [];
+    }
+}
+
+async function guardarPerfil() {
+    if (!hasIndexedDB()) {
+        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ O armazenamento IndexedDB está indisponível neste navegador.');
+        return;
+    }
+    const nameInput = document.getElementById('profileNameInput');
+    const name = nameInput ? nameInput.value.trim() : '';
+    if (!name) {
+        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Indica um nome para guardar o perfil.');
+        return;
+    }
+    try {
+        const draft = capturarEstadoAtual();
+        const id = activeProfileId || `profile_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        await CVStorage.putProfile({ id, name, updatedAt: Date.now(), draft });
+        activeProfileId = id;
+        await atualizarListaPerfis();
+        mostrarMensagem(document.getElementById('saveStatus'), 'Perfil guardado localmente.');
+    } catch (error) {
+        console.error('Não foi possível guardar o perfil:', error);
+        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível guardar os dados nesta aba. Mantém a página aberta e guarda o texto noutro lugar.');
+    }
+}
+
+async function selecionarPerfil(id) {
+    const nameInput = document.getElementById('profileNameInput');
+    if (!id) {
+        activeProfileId = '';
+        if (nameInput) nameInput.value = '';
+        return;
+    }
+    if (!hasIndexedDB()) {
+        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ O armazenamento IndexedDB está indisponível neste navegador.');
+        return;
+    }
+    const revision = sessionRevision;
+    try {
+        const record = await CVStorage.getProfile(id);
+        if (!record || !record.draft) throw new Error('Perfil não encontrado.');
+        await validateDraft(record.draft);
+        checkSession(revision);
+        if (dirty && !confirm(traduzirMensagem('Carregar outro perfil substituirá as edições atuais não guardadas. Continua?'))) {
+            const select = document.getElementById('profileSelect');
+            if (select) select.value = activeProfileId;
+            return;
+        }
+        salvarSnapshotUndo();
+        applyDraft(record.draft);
+        if (record.draft.textos) {
+            for (const key of SESSION_TEXT_INPUTS) {
+                if (typeof record.draft.textos[key] === 'string') {
+                    document.getElementById(key).value = record.draft.textos[key];
+                }
+            }
+        }
+        if (record.draft.idiomaPagina && INTERFACE_LANGUAGES.includes(record.draft.idiomaPagina)) {
+            document.getElementById('interfaceLanguage').value = record.draft.idiomaPagina;
+            atualizarIdiomaPagina();
+        }
+        activeProfileId = record.id;
+        if (nameInput) nameInput.value = record.name;
+        dirty = false;
+        agendarGravacaoSessao();
+        mostrarMensagem(document.getElementById('saveStatus'), 'Perfil carregado no editor.');
+    } catch (error) {
+        console.error('Não foi possível carregar o perfil:', error);
+        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível recuperar os dados desta aba. O conteúdo atual não foi substituído.');
+    }
+}
+
+function novoPerfil() {
+    activeProfileId = '';
+    const select = document.getElementById('profileSelect');
+    const nameInput = document.getElementById('profileNameInput');
+    if (select) select.value = '';
+    if (nameInput) nameInput.value = '';
+    mostrarMensagem(document.getElementById('saveStatus'), 'Novo rascunho selecionado. Guarda como perfil quando quiseres.');
+}
+
+async function apagarPerfil() {
+    if (!hasIndexedDB()) {
+        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ O armazenamento IndexedDB está indisponível neste navegador.');
+        return;
+    }
+    const select = document.getElementById('profileSelect');
+    const id = activeProfileId || (select ? select.value : '');
+    if (!id) {
+        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Seleciona primeiro um perfil guardado para apagar.');
+        return;
+    }
+    if (!confirm(traduzirMensagem('Apagar definitivamente o perfil selecionado?'))) return;
+    try {
+        await CVStorage.deleteProfile(id);
+        activeProfileId = '';
+        const nameInput = document.getElementById('profileNameInput');
+        if (nameInput) nameInput.value = '';
+        await atualizarListaPerfis();
+        mostrarMensagem(document.getElementById('saveStatus'), 'Perfil apagado deste navegador.');
+    } catch (error) {
+        console.error('Não foi possível apagar o perfil:', error);
+        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível remover os dados guardados nesta aba. Verifica as definições do navegador.');
     }
 }
 
 async function restaurarSessao() {
-    let raw;
+    let draft = null;
+    let fromIndexedDB = false;
     try {
-        raw = sessionStorage.getItem(SESSION_DRAFT);
-        const activity = Number(sessionStorage.getItem(SESSION_ACTIVITY));
+        let activity = Number(sessionStorage.getItem(SESSION_ACTIVITY));
+        let storedCount = Number(sessionStorage.getItem(SESSION_PDF_COUNT));
+
+        if (hasIndexedDB()) {
+            try {
+                const idbActivity = Number(await CVStorage.getMeta('lastActivity'));
+                if (idbActivity > activity) activity = idbActivity;
+                const idbCount = Number(await CVStorage.getMeta('pdfCount'));
+                if (Number.isSafeInteger(idbCount) && idbCount > (Number.isSafeInteger(storedCount) ? storedCount : 0)) {
+                    storedCount = idbCount;
+                }
+                const idbDraft = await CVStorage.getSessionDraft();
+                if (idbDraft) {
+                    draft = idbDraft;
+                    fromIndexedDB = true;
+                }
+            } catch (error) {
+                console.error('Falha ao ler IndexedDB na recuperação:', error);
+            }
+        }
+
+        const rawSession = sessionStorage.getItem(SESSION_DRAFT);
+        const hasDraft = Boolean(draft || rawSession);
+
         if (activity > 0 && activity <= Date.now()) {
             lastActivity = activity;
             if (Date.now() - activity >= SESSION_LIMIT) {
                 sessionStorage.removeItem(SESSION_DRAFT);
                 sessionStorage.removeItem(SESSION_PDF_COUNT);
                 sessionStorage.removeItem(SESSION_ACTIVITY);
+                if (hasIndexedDB()) {
+                    try {
+                        await CVStorage.deleteSessionDraft();
+                        await CVStorage.deleteMeta('lastActivity');
+                        await CVStorage.deleteMeta('pdfCount');
+                    } catch { /* ignora limpeza em erro */ }
+                }
                 lastActivity = Date.now();
+                await atualizarListaPerfis();
                 return;
             }
-        } else if (raw) {
+        } else if (hasDraft) {
             throw new Error('Horário da sessão inválido.');
         }
-        const count = Number(sessionStorage.getItem(SESSION_PDF_COUNT));
-        if (Number.isSafeInteger(count) && count >= 0) pdfCount = count;
+
+        if (Number.isSafeInteger(storedCount) && storedCount >= 0) pdfCount = storedCount;
         document.getElementById('pdfCount').textContent = String(pdfCount);
-        if (!raw) return;
+
+        if (hasIndexedDB()) await atualizarListaPerfis();
+
+        if (!hasDraft) return;
         restoringSession = true;
         const revision = sessionRevision;
         document.getElementById('saveSession').disabled = true;
-        const draft = JSON.parse(raw);
+        if (!draft && rawSession) draft = JSON.parse(rawSession);
         await validateDraft(draft);
         if (!draft.textos || SESSION_TEXT_INPUTS.some(id => typeof draft.textos[id] !== 'string') ||
             !INTERFACE_LANGUAGES.includes(draft.idiomaPagina)) {
@@ -508,7 +1055,9 @@ async function restaurarSessao() {
         document.getElementById('interfaceLanguage').value = draft.idiomaPagina;
         atualizarIdiomaPagina();
         document.getElementById('saveSession').checked = true;
-        mostrarMensagem(document.getElementById('saveStatus'), 'Dados da sessão recuperados nesta aba.');
+        mostrarMensagem(document.getElementById('saveStatus'), fromIndexedDB
+            ? 'Dados recuperados do armazenamento local.'
+            : 'Dados da sessão recuperados nesta aba.');
     } catch (error) {
         console.error('Não foi possível recuperar a sessão:', error);
         mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível recuperar os dados desta aba. O conteúdo atual não foi substituído.');
@@ -516,6 +1065,179 @@ async function restaurarSessao() {
         restoringSession = false;
         document.getElementById('saveSession').disabled = false;
         scheduleSession();
+    }
+}
+
+function exportarBackupJson() {
+    const link = document.createElement('a');
+    if (!('download' in link) || typeof URL.createObjectURL !== 'function') {
+        backupStatus('⚠️ Não foi possível exportar o backup JSON.');
+        return;
+    }
+    let url;
+    try {
+        const backup = {
+            ...capturarEstadoAtual(),
+            exportadoEm: new Date().toISOString()
+        };
+        const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+        url = URL.createObjectURL(blob);
+        iniciarDownload(link, url, 'CV-backup.json');
+        backupStatus('Backup JSON exportado. Guarda o ficheiro para retomar a edição mais tarde.');
+    } catch (error) {
+        console.error('Erro ao exportar backup JSON:', error);
+        backupStatus('⚠️ Não foi possível exportar o backup JSON.');
+    } finally {
+        link.remove();
+        if (url) setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+}
+
+async function importarBackupJson(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    event.target.value = '';
+    const revision = sessionRevision;
+    try {
+        if (!/\.json$/i.test(file.name) || !file.size || file.size > BACKUP_FILE_LIMIT) {
+            throw new Error('Escolhe um ficheiro .json válido (até 15 MB).');
+        }
+        const raw = await file.text();
+        let data;
+        try {
+            data = JSON.parse(raw);
+        } catch {
+            throw new Error('Os dados antigos não são válidos.');
+        }
+        await validateDraft(data);
+        checkSession(revision);
+        if (dirty && !confirm(traduzirMensagem('Importar o backup substituirá o CV atual. Continua?'))) return;
+        checkSession(revision);
+        salvarSnapshotUndo();
+        applyDraft(data);
+        if (data.textos && typeof data.textos === 'object') {
+            for (const id of SESSION_TEXT_INPUTS) {
+                if (typeof data.textos[id] === 'string') document.getElementById(id).value = data.textos[id];
+            }
+        }
+        if (data.idiomaPagina && INTERFACE_LANGUAGES.includes(data.idiomaPagina)) {
+            document.getElementById('interfaceLanguage').value = data.idiomaPagina;
+            atualizarIdiomaPagina();
+        }
+        agendarGravacaoSessao();
+        backupStatus('Backup JSON importado com sucesso. Podes usar Desfazer se precisares reverter.');
+    } catch (error) {
+        console.error('Erro ao importar backup JSON:', error);
+        backupStatus('⚠️ Não foi possível importar o backup JSON: ' + error.message);
+    }
+}
+
+function renderImportPreview(parsed) {
+    const container = document.getElementById('importPreviewContent');
+    if (!container || typeof container.replaceChildren !== 'function') return;
+    const nodes = [];
+    const addBlock = (title, lines) => {
+        if (!lines.length) return;
+        const section = document.createElement('div');
+        section.className = 'rounded border border-slate-200 bg-white p-2.5';
+        const heading = document.createElement('p');
+        heading.className = 'font-bold text-[#004494] mb-1';
+        heading.textContent = title;
+        section.appendChild(heading);
+        for (const text of lines) {
+            const p = document.createElement('p');
+            p.className = 'text-slate-700 whitespace-pre-wrap';
+            p.textContent = text;
+            section.appendChild(p);
+        }
+        nodes.push(section);
+    };
+
+    const headerLines = [
+        parsed.nome && `${traduzirTexto('Nome')}: ${parsed.nome}`,
+        parsed.cargo && `${traduzirTexto('Cargo')}: ${parsed.cargo}`,
+        parsed.morada && `${traduzirTexto('Morada')}: ${parsed.morada}`,
+        parsed.email && `${traduzirTexto('Email')}: ${parsed.email}`,
+        parsed.telefone && `${traduzirTexto('Telefone')}: ${parsed.telefone}`
+    ].filter(Boolean);
+    addBlock(traduzirTexto('Cabeçalho'), headerLines);
+    if (parsed.resumo) addBlock(traduzirTexto('Resumo Profissional'), [parsed.resumo]);
+    if (parsed.competencias.length) {
+        addBlock(`${traduzirTexto('Competências')} (${parsed.competencias.length})`, parsed.competencias);
+    }
+    if (parsed.experiencias.length) {
+        addBlock(
+            `${traduzirTexto('Experiência')} (${parsed.experiencias.length})`,
+            parsed.experiencias.map(exp => [exp.cargo, exp.data, exp.empresa, exp.detalhes].filter(Boolean).join(' — '))
+        );
+    }
+    if (parsed.educacao.length) {
+        addBlock(`${traduzirTexto('Formação')} (${parsed.educacao.length})`, parsed.educacao);
+    }
+    container.replaceChildren(...nodes);
+}
+
+async function importarCVParaEditor(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    event.target.value = '';
+    const revision = sessionRevision;
+    try {
+        if (!/\.(txt|docx)$/i.test(file.name)) throw new Error('Escolhe um ficheiro .txt ou .docx.');
+        if (!file.size || file.size > TEXT_FILE_LIMIT) throw new Error('O ficheiro deve ter conteúdo e no máximo 5 MB.');
+        let text;
+        if (/\.docx$/i.test(file.name)) {
+            const mammothLib = await carregarBiblioteca('mammoth');
+            if (!mammothLib) throw new Error('A leitura de DOCX está indisponível.');
+            text = (await mammothLib.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
+        } else {
+            text = await file.text();
+        }
+        checkSession(revision);
+        if (typeof CVImport === 'undefined') throw new Error('A leitura de DOCX está indisponível.');
+        const parsed = CVImport.analisarTextoCV(text);
+        pendingImport = { parsed, revision };
+        renderImportPreview(parsed);
+        const dialog = document.getElementById('importPreviewDialog');
+        if (dialog && typeof dialog.showModal === 'function') {
+            if (!dialog.open) dialog.showModal();
+        } else if (confirm(traduzirMensagem('Importar o currículo substituirá os campos atuais do editor. Continua?'))) {
+            confirmarImportacaoEditor();
+        } else {
+            pendingImport = null;
+        }
+    } catch (error) {
+        console.error('Erro ao importar CV para o editor:', error);
+        backupStatus('⚠️ Não foi possível importar o CV: ' + error.message);
+    }
+}
+
+function cancelarImportacaoEditor() {
+    pendingImport = null;
+    const dialog = document.getElementById('importPreviewDialog');
+    if (dialog && dialog.open && typeof dialog.close === 'function') dialog.close();
+}
+
+function confirmarImportacaoEditor() {
+    if (!pendingImport) return;
+    const { parsed, revision } = pendingImport;
+    pendingImport = null;
+    const dialog = document.getElementById('importPreviewDialog');
+    if (dialog && dialog.open && typeof dialog.close === 'function') dialog.close();
+    try {
+        checkSession(revision);
+        salvarSnapshotUndo();
+        const { campos, counts } = CVImport.montarCamposImportados(parsed);
+        ajustarEntradas(counts.skills, counts.experiences, counts.education);
+        for (const field of fields()) {
+            field.innerText = campos[field.dataset.field] || '';
+        }
+        dirty = true;
+        verificarPagina();
+        agendarGravacaoSessao();
+        backupStatus('CV importado para o editor. Revê os campos antes de gerar o PDF.');
+    } catch (error) {
+        backupStatus('⚠️ Não foi possível importar o CV: ' + error.message);
     }
 }
 
@@ -528,6 +1250,10 @@ function contarPDF() {
     } catch (error) {
         console.error('Não foi possível guardar o contador:', error);
         mostrarMensagem(document.getElementById('pdfStatus'), '⚠️ Não foi possível guardar o contador nesta aba; ele pode ser perdido ao atualizar.');
+    }
+    if (hasIndexedDB()) {
+        CVStorage.setMeta('pdfCount', pdfCount).catch(() => {});
+        CVStorage.setMeta('lastActivity', lastActivity).catch(() => {});
     }
 }
 
@@ -572,11 +1298,12 @@ async function converterLegado(html, foto) {
     const jobs = blocks[4]?.querySelectorAll(':scope > .col-span-10 > div');
     const studies = blocks[5]?.querySelectorAll(':scope > .col-span-10 > div');
     if (!root.querySelector('h1') || !root.querySelector('#cargoAlvo') || !summary || !jobs || !studies ||
-        skills.length > 6 || jobs.length > MAX_ENTRIES || studies.length > MAX_ENTRIES) {
+        skills.length > MAX_ENTRIES || jobs.length > MAX_ENTRIES || studies.length > MAX_ENTRIES) {
         throw new Error('O formato antigo não pôde ser convertido sem perda.');
     }
     const text = node => node?.textContent?.trim() || '';
-    const blank = Object.fromEntries(fieldKeys(Math.max(1, jobs.length), Math.max(1, studies.length))
+    const skillCount = Math.max(6, skills.length);
+    const blank = Object.fromEntries(fieldKeys(skillCount, Math.max(1, jobs.length), Math.max(1, studies.length))
         .map(key => [key, '']));
     blank.nome = text(root.querySelector('h1'));
     blank.cargo = text(root.querySelector('#cargoAlvo'));
@@ -623,6 +1350,7 @@ async function recuperarLegado() {
         checkSession(revision);
         if (dirty && !confirm(traduzirMensagem('Recuperar o rascunho substituirá o CV atual. Continua?'))) return;
         checkSession(revision);
+        salvarSnapshotUndo();
         applyDraft(draft);
         status('Rascunho recuperado. Copia e guarda o texto noutro lugar antes de apagares os dados antigos.');
         agendarGravacaoSessao();
@@ -635,14 +1363,30 @@ async function recuperarLegado() {
 function resetSession() {
     sessionRevision++;
     translationRequest = null;
+    pendingImport = null;
+    pendingAiApply = null;
+    activeProfileId = '';
+    undoStack.length = 0;
+    redoStack.length = 0;
+    lastPersistedActivity = -Infinity;
+    atualizarBotaoUndo();
     clearTimeout(sessionSaveTimer);
+    clearTimeout(pageCheckTimer);
     document.getElementById('saveSession').checked = false;
-    if (removerDadosSessao()) mostrarMensagem(document.getElementById('saveStatus'), '');
-    ajustarEntradas(3, 3);
-    fields().forEach(field => { field.textContent = ''; });
-    for (const id of ['cvAtualInput', 'jobDescriptionInput', 'promptOutput', 'respostaInput', 'cvFileUpload', 'jobFileUpload', 'photoUpload', 'feedbackAfterPdf', 'feedbackFooter']) {
-        document.getElementById(id).value = '';
+    const removed = removerDadosSessao();
+    if (removed && typeof removed.then === 'function') {
+        removed.then(ok => { if (ok) mostrarMensagem(document.getElementById('saveStatus'), ''); });
+    } else if (removed) {
+        mostrarMensagem(document.getElementById('saveStatus'), '');
     }
+    ajustarEntradas(6, 3, 3);
+    fields().forEach(field => { field.textContent = ''; });
+    for (const id of ['cvAtualInput', 'jobDescriptionInput', 'promptOutput', 'respostaInput', 'cvFileUpload', 'jobFileUpload', 'photoUpload', 'feedbackAfterPdf', 'feedbackFooter', 'jsonBackupUpload', 'editorCvImportUpload', 'profileNameInput']) {
+        const node = document.getElementById(id);
+        if (node) node.value = '';
+    }
+    const profileSelect = document.getElementById('profileSelect');
+    if (profileSelect) profileSelect.value = '';
     mostrarMensagem(document.getElementById('cvImportStatus'), '');
     document.querySelectorAll('[data-feedback-status]').forEach(node => { mostrarMensagem(node, ''); });
     document.getElementById('promptBox').classList.add('hidden');
@@ -650,12 +1394,16 @@ function resetSession() {
     document.getElementById('aiPanel').classList.remove('active');
     document.getElementById('aiPanel').classList.add('hidden');
     document.getElementById('editorStatus').hidden = true;
-    const feedbackDialog = document.getElementById('feedbackDialog');
-    if (feedbackDialog.open) feedbackDialog.close();
+    for (const dialogId of ['feedbackDialog', 'importPreviewDialog', 'aiDiffDialog']) {
+        const dialog = document.getElementById(dialogId);
+        if (dialog && dialog.open && typeof dialog.close === 'function') dialog.close();
+    }
     document.getElementById('donationOffer').classList.add('hidden');
     mostrarMensagem(document.getElementById('pdfStatus'), '');
     mostrarMensagem(document.getElementById('docxStatus'), '');
-    removerFoto();
+    const bStatus = document.getElementById('backupStatus');
+    if (bStatus) mostrarMensagem(bStatus, '');
+    removerFoto(false);
     applySettings({ margem: 10, fonte: FONTS[0], tamanho: 10, idioma: 'pt-BR' });
     dirty = false;
 }
@@ -681,6 +1429,10 @@ function scheduleSession() {
             console.error('Não foi possível limpar o contador da sessão:', error);
             mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível remover os dados guardados nesta aba. Verifica as definições do navegador.');
         }
+        if (hasIndexedDB()) {
+            CVStorage.deleteMeta('pdfCount').catch(() => {});
+            CVStorage.deleteMeta('lastActivity').catch(() => {});
+        }
         status('Sessão apagada após 2 horas de inatividade.');
         warning.classList.add('hidden');
         lastActivity = Date.now();
@@ -698,17 +1450,31 @@ function scheduleSession() {
 function registrarAtividade() {
     if (Date.now() - lastActivity >= SESSION_LIMIT) scheduleSession();
     lastActivity = Date.now();
-    if (document.getElementById('saveSession').checked || pdfCount > 0) {
+    const shouldPersist = document.getElementById('saveSession').checked || pdfCount > 0;
+    if (shouldPersist && (lastActivity - lastPersistedActivity >= ACTIVITY_SAVE_THROTTLE)) {
+        lastPersistedActivity = lastActivity;
         try {
             sessionStorage.setItem(SESSION_ACTIVITY, String(lastActivity));
         } catch (error) {
             console.error('Não foi possível atualizar a atividade da sessão:', error);
-            if (document.getElementById('saveSession').checked) {
-                document.getElementById('saveSession').checked = false;
-                if (removerDadosSessao()) mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível guardar os dados nesta aba. Mantém a página aberta e guarda o texto noutro lugar.');
-            } else {
-                mostrarMensagem(document.getElementById('pdfStatus'), '⚠️ Não foi possível guardar o contador nesta aba; ele pode ser perdido ao atualizar.');
+            if (!hasIndexedDB()) {
+                if (document.getElementById('saveSession').checked) {
+                    document.getElementById('saveSession').checked = false;
+                    const removed = removerDadosSessao();
+                    if (removed && typeof removed.then === 'function') {
+                        removed.then(ok => {
+                            if (ok) mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível guardar os dados nesta aba. Mantém a página aberta e guarda o texto noutro lugar.');
+                        });
+                    } else if (removed) {
+                        mostrarMensagem(document.getElementById('saveStatus'), '⚠️ Não foi possível guardar os dados nesta aba. Mantém a página aberta e guarda o texto noutro lugar.');
+                    }
+                } else {
+                    mostrarMensagem(document.getElementById('pdfStatus'), '⚠️ Não foi possível guardar o contador nesta aba; ele pode ser perdido ao atualizar.');
+                }
             }
+        }
+        if (hasIndexedDB()) {
+            CVStorage.setMeta('lastActivity', lastActivity).catch(() => {});
         }
     }
     scheduleSession();
@@ -724,13 +1490,26 @@ function iniciarDownload(link, url, nome) {
     link.click();
 }
 
+async function carregarFotografiaExportacao() {
+    if (!document.getElementById('includePhoto').checked) return null;
+    if (!photoData) throw new Error('A foto selecionada está indisponível.');
+    const data = photoData;
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error('Não foi possível abrir esta imagem.'));
+        image.src = data;
+    });
+    return { data, width: image.naturalWidth, height: image.naturalHeight };
+}
+
 async function gerarPDF() {
     const btn = document.getElementById('btnPdf');
     const pdfStatus = document.getElementById('pdfStatus');
-    const original = [...btn.childNodes];
-    const sheet = document.getElementById('cv-sheet');
-    if (typeof html2pdf !== 'function') {
-        mostrarMensagem(pdfStatus, '⚠️ A biblioteca de PDF não está disponível. Verifica a ligação ou usa a impressão do navegador.');
+    const original = [...(btn.childNodes || [])];
+    const pdfLib = typeof PDFLib !== 'undefined' ? PDFLib : await carregarBiblioteca('PDFLib');
+    if (!pdfLib || typeof criarDocumentoPdf !== 'function') {
+        mostrarMensagem(pdfStatus, '⚠️ A biblioteca de PDF local não está disponível. Recarrega a página ou usa a impressão do navegador.');
         return;
     }
     const link = document.createElement('a');
@@ -738,48 +1517,44 @@ async function gerarPDF() {
         mostrarMensagem(pdfStatus, '⚠️ O download direto não está disponível neste navegador. Usa a impressão do navegador.');
         return;
     }
+    const revision = sessionRevision;
     mostrarMensagem(pdfStatus, '');
     btn.disabled = true;
     mostrarMensagem(btn, 'A gerar...');
     let url;
     try {
-        const fits = !verificarPagina();
-        sheet.classList.add('exporting');
-        const worker = html2pdf().set({
-            margin: 0,
-            image: { type: 'jpeg', quality: 0.98 },
-            html2canvas: { scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0 },
-            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-        }).from(sheet).toCanvas();
-        const canvas = await worker.get('canvas');
-        const size = await worker.get('pageSize');
-        const pageHeight = Math.floor(canvas.width * size.inner.ratio);
-        // O arredondamento do canvas pode criar uma página extra só com parte da margem inferior.
-        if (fits && canvas.height > pageHeight && canvas.height - pageHeight <= 4) {
-            const cropped = document.createElement('canvas');
-            cropped.width = canvas.width;
-            cropped.height = pageHeight;
-            const context = cropped.getContext('2d');
-            if (!context) throw new Error('Não foi possível preparar a imagem do PDF.');
-            context.drawImage(canvas, 0, 0);
-            await worker.set({ canvas: cropped });
-        }
-        url = URL.createObjectURL(await worker.toPdf().outputPdf('blob'));
+        const configuracao = sessionSettings();
+        validateSettings(configuracao);
+        const campos = currentFields();
+        entryCounts(campos);
+        const fotografia = document.getElementById('includePhoto').checked
+            ? await carregarFotografiaExportacao()
+            : null;
+        checkSession(revision);
+        const language = CV_LANGUAGES[configuracao.idioma];
+        const blob = await criarDocumentoPdf(campos, configuracao, { ...language.labels, photo: language.photo }, fotografia);
+        checkSession(revision);
+        url = URL.createObjectURL(blob);
         // Se o navegador abrir uma prévia em vez de baixar, não substitui a aba do editor.
         iniciarDownload(link, url, 'CV.pdf');
         contarPDF();
+        const pages = Number(blob?.pageCount) || 1;
+        const pageWord = pages === 1 ? traduzirTexto('página') : traduzirTexto('páginas');
+        mostrarMensagem(pdfStatus, `PDF vetorial (CV.pdf) gerado com sucesso (${pages} ${pageWord}). Revê o ficheiro antes de enviar.`);
     } catch (error) {
         console.error('Erro na exportação:', error);
-        mostrarMensagem(pdfStatus, '⚠️ Não foi possível gerar o PDF. Tenta novamente ou usa a impressão do navegador.');
+        const msg = error.message === 'A sessão terminou durante a operação. Tenta novamente.'
+            ? error.message
+            : 'Não foi possível gerar o PDF. Tenta novamente ou usa a impressão do navegador.';
+        mostrarMensagem(pdfStatus, '⚠️ ' + msg);
         return;
     } finally {
         link.remove();
         // Dá tempo ao navegador para iniciar a leitura do arquivo.
         if (url) setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        sheet.classList.remove('exporting');
         btn.disabled = false;
         interfaceMessages.delete(btn);
-        btn.replaceChildren(...original);
+        if (typeof btn.replaceChildren === 'function') btn.replaceChildren(...original);
     }
     mostrarApoio();
 }
@@ -787,7 +1562,8 @@ async function gerarPDF() {
 async function gerarDOCX() {
     const btn = document.getElementById('btnDocx');
     const result = document.getElementById('docxStatus');
-    if (typeof docx === 'undefined' || typeof criarDocumentoDocx !== 'function') {
+    const docxLib = typeof docx !== 'undefined' ? docx : await carregarBiblioteca('docx');
+    if (!docxLib || typeof criarDocumentoDocx !== 'function') {
         mostrarMensagem(result, '⚠️ A biblioteca de DOCX não está disponível. Guarda o texto antes de atualizar a página.');
         return;
     }
@@ -796,7 +1572,7 @@ async function gerarDOCX() {
         mostrarMensagem(result, '⚠️ O download de DOCX não está disponível neste navegador.');
         return;
     }
-    const original = [...btn.childNodes];
+    const original = [...(btn.childNodes || [])];
     const revision = sessionRevision;
     mostrarMensagem(result, '');
     btn.disabled = true;
@@ -811,18 +1587,9 @@ async function gerarDOCX() {
         if (Object.values(campos).some(value => unsupported.test(value))) {
             throw new Error('O texto contém caracteres não suportados pelo DOCX. Remove-os e tenta novamente.');
         }
-        let fotografia = null;
-        if (document.getElementById('includePhoto').checked) {
-            if (!photoData) throw new Error('A foto selecionada está indisponível.');
-            const data = photoData;
-            const image = new Image();
-            await new Promise((resolve, reject) => {
-                image.onload = resolve;
-                image.onerror = () => reject(new Error('Não foi possível abrir esta imagem.'));
-                image.src = data;
-            });
-            fotografia = { data, width: image.naturalWidth, height: image.naturalHeight };
-        }
+        const fotografia = document.getElementById('includePhoto').checked
+            ? await carregarFotografiaExportacao()
+            : null;
         checkSession(revision);
         const language = CV_LANGUAGES[configuracao.idioma];
         const blob = await criarDocumentoDocx(campos, configuracao, { ...language.labels, photo: language.photo }, fotografia);
@@ -937,8 +1704,9 @@ async function carregarTextoFicheiro(event, campo, descricao) {
         if (!file.size || file.size > TEXT_FILE_LIMIT) throw new Error('O ficheiro deve ter conteúdo e no máximo 5 MB.');
         let text;
         if (/\.docx$/i.test(file.name)) {
-            if (typeof mammoth === 'undefined') throw new Error('A leitura de DOCX está indisponível.');
-            text = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
+            const mammothLib = await carregarBiblioteca('mammoth');
+            if (!mammothLib) throw new Error('A leitura de DOCX está indisponível.');
+            text = (await mammothLib.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
         } else {
             text = await file.text();
         }
@@ -1022,6 +1790,109 @@ function gerarPromptTraducao() {
     mostrarResultado('📋 Prompt de tradução gerado. Copia-o para a IA escolhida e cola a resposta no passo 4; depois seleciona Aplicar tradução ao CV.');
 }
 
+function nomeLegivelCampo(key) {
+    const field = document.querySelector(`[data-field="${key}"]`);
+    const aria = field && typeof field.getAttribute === 'function' ? field.getAttribute('aria-label') : null;
+    if (aria) return aria;
+    const skill = key.match(/^competencia(\d+)$/);
+    if (skill) return `${CV_LANGUAGES[document.getElementById('languageControl').value]?.skillLabel || 'Competência'} ${skill[1]}`;
+    return key;
+}
+
+function calcularDiferencas(novosCampos, removidos = []) {
+    const atuais = currentFields();
+    const diffs = [];
+    for (const [key, after] of Object.entries(novosCampos)) {
+        const before = atuais[key] || '';
+        if (before !== after) {
+            diffs.push({ key, label: nomeLegivelCampo(key), before, after });
+        }
+    }
+    for (const key of removidos) {
+        const before = atuais[key] || '';
+        if (before) {
+            diffs.push({ key, label: nomeLegivelCampo(key), before, after: '' });
+        }
+    }
+    return diffs;
+}
+
+function renderDiffDialog(diffs) {
+    const container = document.getElementById('aiDiffContent');
+    if (!container || typeof container.replaceChildren !== 'function') return;
+    const nodes = diffs.map(item => {
+        const card = document.createElement('div');
+        card.className = 'rounded border border-slate-200 bg-white p-2.5';
+        const title = document.createElement('p');
+        title.className = 'font-bold text-slate-900 mb-1.5';
+        title.textContent = item.label;
+        const grid = document.createElement('div');
+        grid.className = 'grid gap-2 sm:grid-cols-2';
+
+        const beforeBox = document.createElement('div');
+        beforeBox.className = 'rounded bg-red-50 border border-red-200 p-2';
+        const beforeLabel = document.createElement('p');
+        beforeLabel.className = 'font-semibold text-red-800 mb-0.5';
+        beforeLabel.textContent = traduzirTexto('Antes');
+        const beforeText = document.createElement('p');
+        beforeText.className = 'text-slate-700 whitespace-pre-wrap break-words';
+        beforeText.textContent = item.before || '—';
+        beforeBox.append(beforeLabel, beforeText);
+
+        const afterBox = document.createElement('div');
+        afterBox.className = 'rounded bg-green-50 border border-green-200 p-2';
+        const afterLabel = document.createElement('p');
+        afterLabel.className = 'font-semibold text-green-800 mb-0.5';
+        afterLabel.textContent = traduzirTexto('Depois');
+        const afterText = document.createElement('p');
+        afterText.className = 'text-slate-700 whitespace-pre-wrap break-words';
+        afterText.textContent = item.after || '—';
+        afterBox.append(afterLabel, afterText);
+
+        grid.append(beforeBox, afterBox);
+        card.append(title, grid);
+        return card;
+    });
+    container.replaceChildren(...nodes);
+}
+
+function abrirPreviewDiffIA(diffs, applyFn, confirmMessage = 'Aplicar a tradução substituirá os campos selecionados. Continua?') {
+    if (!diffs.length) {
+        mostrarResultado('Nenhuma diferença encontrada para aplicar.');
+        return;
+    }
+    pendingAiApply = { diffs, applyFn, revision: sessionRevision };
+    renderDiffDialog(diffs);
+    const dialog = document.getElementById('aiDiffDialog');
+    if (dialog && typeof dialog.showModal === 'function') {
+        if (!dialog.open) dialog.showModal();
+    } else if (confirm(traduzirMensagem(confirmMessage))) {
+        confirmarAplicacaoIA();
+    } else {
+        pendingAiApply = null;
+    }
+}
+
+function cancelarAplicacaoIA() {
+    pendingAiApply = null;
+    const dialog = document.getElementById('aiDiffDialog');
+    if (dialog && dialog.open && typeof dialog.close === 'function') dialog.close();
+}
+
+function confirmarAplicacaoIA() {
+    if (!pendingAiApply) return;
+    const { applyFn, revision } = pendingAiApply;
+    pendingAiApply = null;
+    const dialog = document.getElementById('aiDiffDialog');
+    if (dialog && dialog.open && typeof dialog.close === 'function') dialog.close();
+    try {
+        checkSession(revision);
+        applyFn();
+    } catch (error) {
+        mostrarResultado('⚠️ ' + error.message);
+    }
+}
+
 function aplicarTraducao() {
     if (!translationRequest) {
         mostrarResultado('⚠️ Gera novamente o prompt de tradução antes de aplicar a resposta.');
@@ -1046,15 +1917,19 @@ function aplicarTraducao() {
         mostrarResultado('⚠️ A tradução deve conter JSON válido com exatamente os campos solicitados e textos não vazios.');
         return;
     }
-    if (!confirm(traduzirMensagem('Aplicar a tradução substituirá os campos selecionados. Continua?'))) return;
-    for (const field of fields()) {
-        if (Object.hasOwn(dados, field.dataset.field)) field.innerText = dados[field.dataset.field];
-    }
-    translationRequest = null;
-    dirty = true;
-    verificarPagina();
-    agendarGravacaoSessao();
-    mostrarResultado('✅ Tradução aplicada. Revê o texto e confirma os factos antes de gerar o PDF.');
+
+    const diffs = calcularDiferencas(dados);
+    abrirPreviewDiffIA(diffs, () => {
+        salvarSnapshotUndo();
+        for (const field of fields()) {
+            if (Object.hasOwn(dados, field.dataset.field)) field.innerText = dados[field.dataset.field];
+        }
+        translationRequest = null;
+        dirty = true;
+        verificarPagina();
+        agendarGravacaoSessao();
+        mostrarResultado('✅ Tradução aplicada. Revê o texto e confirma os factos antes de gerar o PDF.');
+    });
 }
 
 async function copiarPrompt() {
@@ -1079,9 +1954,10 @@ function lerResposta(bruto) {
     }
     const textoValido = valor => typeof valor === 'string' && valor.trim().length > 0;
     if (!dados || !textoValido(dados.cargo) || !textoValido(dados.resumo) ||
-        !Array.isArray(dados.competencias) || dados.competencias.length !== 6 ||
+        !Array.isArray(dados.competencias) ||
+        dados.competencias.length < 1 || dados.competencias.length > MAX_ENTRIES ||
         !dados.competencias.every(c => c && textoValido(c.titulo) && textoValido(c.descricao))) {
-        throw new Error('O JSON deve incluir cargo, resumo e exatamente 6 competencias, cada uma com titulo e descricao não vazios.');
+        throw new Error('O JSON deve incluir cargo, resumo e entre 1 e 20 competencias, cada uma com titulo e descricao não vazios.');
     }
     return dados;
 }
@@ -1096,29 +1972,48 @@ function aplicarResposta() {
     }
     const cargo = document.getElementById('cargoAlvo');
     const resumo = document.getElementById('resumoTexto');
-    const competencias = Array.from({ length: 6 }, (_, index) =>
-        document.querySelector(`[data-field="competencia${index + 1}"]`));
-    if (!cargo || !resumo || competencias.some(field => !field)) {
+    if (!cargo || !resumo) {
         mostrarResultado('⚠️ Faltam campos necessários no CV. Nenhuma alteração foi aplicada.');
         return;
     }
-    cargo.textContent = dados.cargo;
-    resumo.textContent = dados.resumo;
-    competencias.forEach((field, index) => {
-        const item = dados.competencias[index];
-        field.textContent = `• ${item.titulo}: ${item.descricao}`;
+
+    const atuais = currentFields();
+    const currentCounts = entryCounts(atuais);
+    const novosCampos = {
+        cargo: dados.cargo,
+        resumo: dados.resumo
+    };
+    dados.competencias.forEach((item, index) => {
+        novosCampos[`competencia${index + 1}`] = `• ${item.titulo}: ${item.descricao}`;
     });
-    dirty = true;
-    verificarPagina();
-    agendarGravacaoSessao();
-    const message = document.getElementById('editorStatus');
-    mostrarMensagem(message, '✅ Cargo, resumo e competências atualizados nesta sessão. Revê o CV antes de gerar o PDF.');
-    message.hidden = false;
-    const panel = document.getElementById('aiPanel');
-    panel.classList.remove('active');
-    panel.classList.add('hidden');
-    message.focus({ preventScroll: true });
-    message.scrollIntoView({ block: 'start' });
+    const removidos = [];
+    for (let i = dados.competencias.length + 1; i <= currentCounts.skills; i++) {
+        removidos.push(`competencia${i}`);
+    }
+
+    const diffs = calcularDiferencas(novosCampos, removidos);
+    abrirPreviewDiffIA(diffs, () => {
+        salvarSnapshotUndo();
+        const counts = entryCounts(currentFields());
+        ajustarEntradas(dados.competencias.length, counts.experiences, counts.education);
+        cargo.textContent = dados.cargo;
+        resumo.textContent = dados.resumo;
+        dados.competencias.forEach((item, index) => {
+            const field = document.querySelector(`[data-field="competencia${index + 1}"]`);
+            if (field) field.textContent = `• ${item.titulo}: ${item.descricao}`;
+        });
+        dirty = true;
+        verificarPagina();
+        agendarGravacaoSessao();
+        const message = document.getElementById('editorStatus');
+        mostrarMensagem(message, '✅ Cargo, resumo e competências atualizados nesta sessão. Revê o CV antes de gerar o PDF.');
+        message.hidden = false;
+        const panel = document.getElementById('aiPanel');
+        panel.classList.remove('active');
+        panel.classList.add('hidden');
+        message.focus({ preventScroll: true });
+        message.scrollIntoView({ block: 'start' });
+    }, 'Aplicar a adaptação substituirá cargo, resumo e competências. Continua?');
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1129,12 +2024,81 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     document.getElementById('interfaceLanguage').addEventListener('change', () => {
         if (restoringSession) dirty = true;
+        atualizarListaPerfis();
+        verificarPagina();
     });
     document.getElementById('saveSession').addEventListener('change', alterarGravacaoSessao);
-    for (const event of ['input', 'change', 'click']) document.addEventListener(event, agendarGravacaoSessao);
+    document.getElementById('includePhoto').addEventListener('change', alterarFoto);
+    document.getElementById('photoUpload').addEventListener('change', previewImage);
+    document.getElementById('jsonBackupUpload').addEventListener('change', importarBackupJson);
+    document.getElementById('editorCvImportUpload').addEventListener('change', importarCVParaEditor);
+    document.getElementById('profileSelect').addEventListener('change', event => selecionarPerfil(event.target.value));
+    document.getElementById('cvFileUpload').addEventListener('change', event => carregarTextoFicheiro(event, 'cvAtualInput', 'CV'));
+    document.getElementById('jobFileUpload').addEventListener('change', event => carregarTextoFicheiro(event, 'jobDescriptionInput', 'anúncio da vaga'));
+    for (const form of document.querySelectorAll('[data-feedback-form]')) {
+        form.addEventListener('submit', enviarFeedback);
+    }
+    document.addEventListener('click', event => {
+        const moveBtn = event.target.closest?.('[data-entry-move]');
+        if (moveBtn) {
+            const tipo = moveBtn.dataset.entryType;
+            const list = listaEntrada(tipo);
+            const item = moveBtn.closest('.cv-entry-item');
+            if (list && item) {
+                const items = [...list.children].filter(child => !child.getAttribute || !child.getAttribute('data-page-break'));
+                const idx = items.indexOf(item);
+                moverEntrada(tipo, idx, moveBtn.dataset.entryMove === 'up' ? -1 : 1);
+            }
+            return;
+        }
+        const removeBtn = event.target.closest?.('[data-entry-remove]');
+        if (removeBtn) {
+            const tipo = removeBtn.dataset.entryType;
+            const list = listaEntrada(tipo);
+            const item = removeBtn.closest('.cv-entry-item');
+            if (list && item) {
+                const items = [...list.children].filter(child => !child.getAttribute || !child.getAttribute('data-page-break'));
+                const idx = items.indexOf(item);
+                removerEntradaPorIndice(tipo, idx);
+            }
+            return;
+        }
+        const actionBtn = event.target.closest?.('[data-action]');
+        if (!actionBtn) return;
+        const action = actionBtn.dataset.action;
+        if (action === 'gerar-pdf') gerarPDF();
+        else if (action === 'gerar-docx') gerarDOCX();
+        else if (action === 'remover-foto') removerFoto();
+        else if (action === 'adicionar-entrada') adicionarEntrada(actionBtn.dataset.entry);
+        else if (action === 'remover-entrada') removerEntrada(actionBtn.dataset.entry);
+        else if (action === 'exportar-backup') exportarBackupJson();
+        else if (action === 'trigger-click') document.getElementById(actionBtn.dataset.target)?.click();
+        else if (action === 'undo') desfazerAlteracao();
+        else if (action === 'redo') refazerAlteracao();
+        else if (action === 'guardar-perfil') guardarPerfil();
+        else if (action === 'novo-perfil') novoPerfil();
+        else if (action === 'apagar-perfil') apagarPerfil();
+        else if (action === 'recuperar-legado') recuperarLegado();
+        else if (action === 'apagar-legado') apagarLegado();
+        else if (action === 'limpar-cv') reporOriginal();
+        else if (action === 'close-dialog') actionBtn.closest('dialog')?.close();
+        else if (action === 'cancelar-importacao') cancelarImportacaoEditor();
+        else if (action === 'confirmar-importacao') confirmarImportacaoEditor();
+        else if (action === 'cancelar-diff-ia') cancelarAplicacaoIA();
+        else if (action === 'confirmar-diff-ia') confirmarAplicacaoIA();
+        else if (action === 'toggle-ai') toggleAiPanel();
+        else if (action === 'usar-texto-editor') usarTextoDoEditor();
+        else if (action === 'gerar-prompt') gerarPrompt(actionBtn.dataset.prompt);
+        else if (action === 'gerar-prompt-traducao') gerarPromptTraducao();
+        else if (action === 'copiar-prompt') copiarPrompt();
+        else if (action === 'aplicar-resposta') aplicarResposta();
+        else if (action === 'aplicar-traducao') aplicarTraducao();
+    });
+    document.addEventListener('keydown', tratarAtalhosTeclado);
+    for (const event of ['input', 'change']) document.addEventListener(event, agendarGravacaoSessao);
     document.getElementById('cv-sheet').addEventListener('input', () => {
         dirty = true;
-        verificarPagina();
+        agendarVerificacaoPagina();
     });
     document.getElementById('cv-sheet').addEventListener('focusout', event => {
         const field = event.target.closest('[data-field]');
@@ -1146,12 +2110,18 @@ document.addEventListener('DOMContentLoaded', () => {
             if (id === 'cvAtualInput') mostrarMensagem(document.getElementById('cvImportStatus'), '');
         });
     }
-    document.getElementById('feedbackDialog').addEventListener('keydown', event => {
-        if (event.key === 'Escape' && !event.isComposing) {
-            event.preventDefault();
-            event.currentTarget.close();
-        }
-    });
+    for (const dialogId of ['feedbackDialog', 'importPreviewDialog', 'aiDiffDialog']) {
+        const dialog = document.getElementById(dialogId);
+        if (!dialog) continue;
+        dialog.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !event.isComposing) {
+                event.preventDefault();
+                if (dialogId === 'importPreviewDialog') cancelarImportacaoEditor();
+                else if (dialogId === 'aiDiffDialog') cancelarAplicacaoIA();
+                else event.currentTarget.close();
+            }
+        });
+    }
     document.querySelectorAll('[data-feedback-email]').forEach(node => { node.textContent = FEEDBACK_EMAIL; });
     document.addEventListener('paste', event => {
         if (!event.target.closest('#cv-sheet [data-field]')) return;
@@ -1174,6 +2144,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) scheduleSession();
     });
+    window.addEventListener('resize', () => agendarVerificacaoPagina());
     window.addEventListener('pageshow', event => {
         if (event.persisted) {
             if (!document.getElementById('saveSession').checked) {
@@ -1184,7 +2155,7 @@ document.addEventListener('DOMContentLoaded', () => {
             scheduleSession();
         }
     });
-    window.addEventListener('pagehide', guardarDadosSessao);
+    window.addEventListener('pagehide', () => { guardarDadosSessao(); });
     window.addEventListener('beforeunload', event => {
         guardarDadosSessao();
         if (dirty) {
@@ -1193,6 +2164,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
     atualizarAvisoLegado();
+    atualizarBotaoUndo();
     restaurarSessao();
     verificarPagina();
 });

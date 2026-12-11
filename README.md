@@ -1,64 +1,237 @@
 # CV Editor
 
-Editor gratuito de currículo no navegador, com fotografia opcional, PDF em A4, DOCX editável e prompts para o chat de IA escolhido pelo utilizador.
-Uma escrita clara e experiências relevantes para a vaga podem ajudar a chamar a atenção dos recrutadores, sem garantir uma entrevista ou seleção.
+[![CI](https://github.com/gviegasg/cveditor/actions/workflows/ci.yml/badge.svg)](https://github.com/gviegasg/cveditor/actions/workflows/ci.yml)
 
-[Usar o CV Editor online](https://gviegasg.github.io/cveditor/) · [Diário de desenvolvimento](./DIARIO.md)
+Editor gratuito de currículos em formato **A4** que roda diretamente no navegador, sem conta, sem backend e sem CDNs externos.
 
-## Utilização
+Voltado a pessoas que querem editar o currículo com controle visual, exportar em **PDF vetorial** ou **DOCX editável** e adaptar o conteúdo para vagas usando o chat de IA de sua preferência — sem chave de API e sem envio automático de dados para servidores.
 
-Acede à versão online ou abre `index.html` num navegador moderno. A página inicial explica o processo e o editor está logo abaixo. Os textos em cinzento nos campos são orientações: não fazem parte do CV impresso. Guarda também o texto num bloco de notas ou rascunho de e-mail, pois a recuperação opcional só dura a sessão. Em telas pequenas, a edição é adaptada ao ecrã; o PDF e a impressão mantêm o formato A4. A orientação horizontal pode facilitar o preenchimento.
+**Acesso rápido:** [Usar online](https://gviegasg.github.io/cveditor/) · [Diário de desenvolvimento](./DIARIO.md) · [Licença MIT](./LICENSE) · [Avisos de terceiros](./vendor/THIRD-PARTY-NOTICES.txt)
 
-1. Preenche os campos do currículo. O editor começa com seis competências, três experiências e três formações; os controlos permitem adicionar ou remover experiências e formações (até 20 por secção).
-2. Opcionalmente, escolhe uma fotografia JPEG ou PNG de **pelo menos 300 × 400 pixels**, com **até 5 MB**. A imagem é recortada verticalmente. Podes desmarcar **Incluir foto no CV** antes de descarregar o PDF.
-3. Ajusta a margem, a fonte e o tamanho diretamente nos controlos do editor. Se o conteúdo exceder uma página A4, surge um aviso; revê também a pré-visualização do navegador.
-4. Opcionalmente, marca **Guardar os dados nesta aba durante a sessão** para recuperá-los após atualizar a página. O aviso junto à opção indica se a gravação falhou.
-5. Usa **Descarregar PDF** (no canto superior direito) para gerar o documento A4. O botão fica acessível enquanto percorres a página e o currículo continua editável na mesma aba após o download. O contador mostra downloads iniciados nesta sessão, não um total global nem arquivos cuja gravação no dispositivo foi confirmada. A impressão do navegador não é contada. O PDF é gerado a partir de uma imagem e depende da biblioteca carregada pela internet. Se precisares de um PDF com texto selecionável, usa a opção de impressão do próprio navegador. O PDF não pode ser usado para retomar a edição depois de terminar a sessão.
-6. Para um documento editável, usa **Descarregar DOCX** nos ajustes do editor. O ficheiro inclui os campos preenchidos, os títulos no idioma escolhido e a foto se estiver marcada. Mantém margem, fonte e tamanho aproximados, mas o aspeto e a paginação podem variar entre programas. Revê o documento depois de o abrir.
-7. Se precisares de recomeçar, usa **Limpar CV**, abaixo da folha. O editor só apaga os dados da sessão após a tua confirmação.
+---
 
-Para editar no Google Docs, envia o DOCX para o Google Drive e abre-o com o Documentos Google; podes optar por guardá-lo como documento Google. O envio é feito pelo utilizador e partilha o ficheiro com o Google. O DOCX pode ser editado fora do site, mas carregá-lo no assistente apenas lê o texto e **não preenche os campos do editor**.
+## Resumo de Recursos
 
-A página começa em português do Brasil e oferece português de Portugal, espanhol e inglês no seletor do cabeçalho. O idioma da página e o do CV são independentes; ambos começam em português do Brasil numa sessão nova. O idioma do CV altera os títulos e as orientações, mas **não traduz automaticamente o texto escrito**. Podes usar o fluxo manual de tradução no assistente, descrito abaixo.
+| Recurso | Status |
+| :--- | :--- |
+| Editor visual A4 (`210 × 297 mm`) | Disponível |
+| Exportação em PDF vetorial (texto selecionável + links) | Disponível |
+| Exportação em DOCX editável (Word / Google Docs / LibreOffice) | Disponível |
+| Importação heurística de `.docx` e `.txt` com pré-visualização | Disponível |
+| Múltiplos perfis locais em IndexedDB | Disponível |
+| Backup portátil `.json` (`v1` / `v2`) | Disponível |
+| Seções dinâmicas (`1` a `20`), reordenação (`↑`/`↓`) e Undo/Redo | Disponível |
+| Prompts para IA (adaptação, entrevista, carta e tradução) + Diff | Disponível |
+| Backend remoto / conta / analytics | Não utilizados |
+| Chamadas automáticas de IA / CDNs externos | Não utilizados |
 
-## Privacidade e duração da sessão
+---
 
-O editor não envia o CV para um servidor. Por padrão, os dados ficam na memória e são descartados ao atualizar ou fechar a página, ou após **duas horas de inatividade**. Com a opção de recuperação marcada, o CV, a fotografia, os ajustes, os textos de currículo e vaga e a resposta no assistente são guardados no armazenamento de sessão do navegador, para recuperar após atualização na mesma aba. O prompt gerado deve ser criado novamente após atualizar. Ao desmarcar, a cópia guardada é removida sem apagar o conteúdo atualmente na página; **Limpar CV** apaga também a cópia.
+## Escopo e Funcionalidades
 
-Esse armazenamento normalmente termina ao fechar a aba e também expira após duas horas de inatividade, mas alguns navegadores podem restaurar abas e os seus dados após o fecho ou duplicá-los numa nova aba. Em dispositivos partilhados, desmarca a opção antes de sair. O armazenamento pode falhar ou exceder a quota do navegador, especialmente com fotografias; nesse caso aparece um aviso e a opção é desativada. Guarda o texto noutro lugar antes de sair. O contador de downloads e a hora da última atividade são guardados separadamente na sessão da aba, mesmo sem marcar a opção. Ao regressar a uma página suspensa, o prazo de inatividade é verificado.
+- **Editor A4 interativo:** campos `contenteditable` com colagem em texto simples (proteção contra HTML colado), margens (`5–25 mm`), fonte (`Arial`, `Calibri`, `Georgia`, `Times New Roman`) e tamanho base (`8–18 px`).
+- **Seções dinâmicas (`1` a `20` itens):** adicione, remova individualmente (`×`) ou reordene (`↑`/`↓`) **Competências**, **Experiências** e **Formações**.
+- **Fotografia opcional:** aceita JPEG ou PNG (mínimo `300 × 400 px`, máximo `5 MB`), com validação de assinatura binária, recorte vertical (`80:105`), opção de ocultar antes de exportar e suporte a **Desfazer** ao remover.
+- **PDF vetorial (favorece leitura por ATS):** gerado localmente com `pdf-lib`, contendo texto selecionável, links clicáveis (`mailto:`, `tel:`, `http(s)://`), foto recortada, paginação multi-página automática e confirmação pós-exportação com quantidade de páginas. O PDF usa texto selecionável e um layout simples, o que favorece a leitura por sistemas ATS; a compatibilidade final depende do sistema utilizado por cada empresa.
+- **DOCX editável:** gerado localmente com `docx`, mantendo títulos no idioma selecionado, competências dinâmicas, margens, fonte e foto opcional.
+- **Importação de `.docx` / `.txt` para o editor:** parser heurístico multilíngue (`pt-BR`, `pt-PT`, `es`, `en`) usando `mammoth`, exibindo pré-visualização das seções detectadas antes de substituir o formulário.
+- **Persistência local (IndexedDB) e perfis:** salvamento automático opcional sem os limites curtos de cota do `sessionStorage` para fotos, além de salvar, alternar e excluir múltiplos perfis locais.
+- **Backup portátil (`.json`):** exporta e restaura o estado completo (campos, foto, idioma, ajustes visuais e textos do assistente).
+- **Assistente de carreira + Diff + Undo/Redo:**
+  - Gera prompts estruturados para adaptação (`1` a `20` competências), entrevista, carta de apresentação e tradução (excluindo nome, e-mail, telefone e foto).
+  - Exibe comparação **Antes vs. Depois** antes de aplicar qualquer JSON da IA.
+  - Histórico **↩ Desfazer** / **↪ Refazer** (até 20 estados) com atalhos `Ctrl+Z` / `Ctrl+Shift+Z` (`Cmd` no macOS) ativos fora de campos editáveis, preservando o desfazer nativo de texto.
+- **Pré-visualização multi-página A4:** aviso de excesso de 1 página acompanhado de espaçadores e divisores visuais A4 que evitam cortar blocos de experiência ou formação ao meio, além de `@media print` dedicado.
 
-O PDF e o DOCX são ficheiros no dispositivo do utilizador: não são apagados pelo editor e podem conter dados pessoais. Guarda-os num local seguro. O DOCX é criado no navegador com uma biblioteca distribuída com o site; o editor não o envia a um servidor. Ao copiar o prompt ou enviá-lo a um serviço de IA, os dados incluídos ficam na área de transferência ou são partilhados com esse serviço. A biblioteca de PDF é carregada de um CDN, que pode receber dados de ligação, como o endereço IP; o navegador verifica a integridade da versão utilizada.
+---
 
-Uma versão anterior guardava rascunhos no navegador. Se existirem, o editor mostra opções para os recuperar ou apagar. Esses dados antigos permanecem no navegador até serem apagados pelo utilizador. A recuperação converte até seis competências e 20 experiências ou formações por secção. Se a fotografia antiga não cumprir os requisitos, podes recuperar apenas o texto. Se a estrutura não puder ser convertida, os dados antigos não são apagados.
+## Stack Tecnológica
 
-## Assistente de carreira
+| Camada | Tecnologia | Versão | Papel |
+| :--- | :--- | :--- | :--- |
+| **Interface** | HTML5 + Vanilla JS (ES6+) | — | Aplicação estática *zero-framework* e *zero-backend* |
+| **Estilos** | Tailwind CSS | `3.4.19` | CSS utilitário pré-compilado localmente em `styles.css` |
+| **PDF Vetorial** | `pdf-lib` | `1.17.1` | Carregado sob demanda (`vendor/pdf-lib.browser.js`) |
+| **Exportação DOCX** | `docx` | `9.16.2` | Carregado sob demanda (`vendor/docx.browser.js`) |
+| **Leitura DOCX** | `mammoth` | `1.13.0` | Carregado sob demanda (`vendor/mammoth.browser.js`) |
+| **Persistência** | IndexedDB API (nativa) | — | Wrapper leve em `storage.js` (`cv_editor_db`) |
+| **Bundler (dev)** | `esbuild` | `0.28.2` | Empacotamento e minificação em `vendor/` |
+| **Testes** | Node.js Test Runner (`node --test`) + `jszip` | Node `18.19+` / `3.10.2` | Testes automatizados unitários e de integração |
 
-O painel ✨ gera prompts sem chave API:
+---
 
-1. Em **O teu CV atual**, clica em **Usar texto do editor** para rever uma cópia do resumo profissional, competências, experiência e formação antes de gerar o prompt. Só são incluídos os campos preenchidos dessas secções, sem nome, cargo do cabeçalho, contactos ou fotografia. Se deixares o campo vazio, o prompt usa as mesmas secções. Também podes colar ou carregar o texto do CV atual (`.txt` ou `.docx`, até 5 MB).
-2. Cola ou carrega o anúncio da vaga (`.txt` ou `.docx`, até 5 MB) e gera um prompt de adaptação, entrevista ou carta. Os ficheiros são lidos no navegador e o texto aparece no assistente; não preenchem automaticamente os campos do currículo.
-3. Copia o prompt para o chat de IA escolhido. Para adaptação, cola a resposta JSON no painel e aplica-a.
-4. Revê os resultados: apenas o cargo, o resumo e as seis competências são substituídos. Nome, contactos, experiência, formação e fotografia mantêm-se.
+## Estrutura do Projeto
 
-A resposta de adaptação precisa de `cargo`, `resumo` e exatamente seis `competencias`, cada uma com `titulo` e `descricao`. Um bloco de código à volta do JSON é aceite. O utilizador deve confirmar a veracidade de qualquer conteúdo gerado por IA.
+```text
+.
+├── index.html                  # Markup, estilos A4/@media print, CSP estrita e modais <dialog>
+├── editor.js                   # Estado, validações, sessão, perfis, backup, Undo/Redo, diff, paginação e lazy loader
+├── interface.js                # Internacionalização (pt-BR, pt-PT, es, en) e templates de prompts
+├── pdf-export.js               # Gerador de PDF vetorial A4 (PDFLib)
+├── docx-export.js              # Gerador de DOCX editável (docx)
+├── storage.js                  # Wrapper JS puro sobre IndexedDB (CVStorage)
+├── cv-import.js                # Parser heurístico de currículos .docx/.txt (CVImport)
+├── tailwind.css                # Entrada do Tailwind CSS
+├── styles.css                  # CSS compilado (pronto para uso sem build)
+├── vendor/                     # Bundles locais minificados (carregados sob demanda) + THIRD-PARTY-NOTICES.txt
+├── scripts/vendor-licenses.cjs # Gerador automático de avisos de licença
+├── tests/editor.test.cjs       # Suíte automatizada de testes (Node.js)
+├── .github/workflows/ci.yml    # Pipeline de CI (testes, builds e verificação de artefatos)
+├── DIARIO.md                   # Histórico de decisões e entregas do projeto
+└── LICENSE                     # Licença MIT
+```
 
-### Tradução do texto
+---
 
-1. Seleciona o idioma de destino em **Idioma do CV** e, no assistente ✨, escolhe **Prompt: Traduzir texto do CV**.
-2. Revê e copia o prompt para o chat de IA que escolheres. Ele inclui o endereço, o cargo e os campos profissionais preenchidos, inclusive experiências e formações adicionais. Os campos de nome, e-mail, telefone e fotografia não são incluídos, mas outros campos podem conter dados pessoais. O serviço de IA recebe o conteúdo que escolheres enviar.
-3. Cola a resposta JSON no passo 4 e escolhe **Aplicar tradução ao CV**. A aplicação pede confirmação e valida todos os campos antes de alterar o documento. Se mudares o CV ou o idioma depois de gerar o prompt, gera um novo para evitar substituir edições. Após uma atualização, também é necessário gerar o prompt novamente.
-4. Revê a tradução e os factos: a qualidade depende do serviço de IA escolhido. A alteração de idioma, por si só, não traduz nem envia os dados automaticamente.
+## Como Executar Localmente
 
-## Feedback e contribuições voluntárias
+### Uso imediato (sem instalar dependências)
+Os estilos (`styles.css`) e os bundles locais (`vendor/`) já estão compilados no repositório:
 
-Após **Descarregar PDF**, abre-se uma janela compacta com uma caixa de texto para sugestões e reclamações. Fecha-a para continuar a editar o mesmo CV. O formulário também está disponível no fim da página. **Preparar e-mail** abre uma mensagem para `cveditorweb@gmail.com` no aplicativo de e-mail do utilizador, que deve revê-la e confirmar o envio. Se o aplicativo não abrir, podes usar o endereço mostrado no rodapé. Não incluas dados pessoais ou o CV na mensagem. O editor não envia nem guarda o feedback automaticamente.
+```bash
+git clone https://github.com/gviegasg/cveditor.git
+cd cveditor
+python3 -m http.server 4173 --bind 127.0.0.1
+```
 
-Não há limite de downloads nem pagamento obrigatório. Para ativar o convite opcional de apoio no rodapé após o download, define `DONATION_URL` em `editor.js` com um link público HTTPS de uma página de doação. Enquanto estiver vazio, o convite não aparece. O link abre o serviço escolhido noutro separador; consulta as condições e a política de privacidade desse serviço antes de o configurar.
+Abra `http://127.0.0.1:4173/` no navegador.
+
+> **Por que usar um servidor HTTP local?** Embora `index.html` possa ser aberto diretamente via `file://`, vários navegadores aplicam restrições a **IndexedDB**, downloads e carregamento dinâmico de scripts quando executados sob origem `file://`.
+
+### Desenvolvimento, build e testes
+Requer **Node.js 18.19+** (recomendado **Node 20 LTS**) e **npm**:
+
+```bash
+npm ci
+npm test
+```
+
+| Script | Descrição |
+| :--- | :--- |
+| `npm test` | Executa a suíte automatizada em `tests/editor.test.cjs` via `node --test`. |
+| `npm run build:css` | Recompila e minifica `styles.css` a partir de `tailwind.css`. |
+| `npm run build:vendor` | Recompila e minifica `mammoth`, `docx` e `pdf-lib` em `vendor/` e atualiza `vendor/THIRD-PARTY-NOTICES.txt`. |
+
+---
+
+## Privacidade, Segurança e Sessão
+
+A aplicação funciona localmente no navegador e **não envia dados do currículo automaticamente** para nenhum servidor.
+
+### Onde cada dado fica
+- **Memória da aba:** estado ativo durante a edição (descartado ao fechar a página caso o salvamento automático esteja desativado).
+- **IndexedDB local:** usado somente se você ativar **Salvar automaticamente no navegador** ou salvar **Perfis locais**.
+- **Arquivos exportados (`.pdf`, `.docx`, `.json`):** gravados apenas no seu dispositivo; não são apagados pelo editor.
+- **Prompts de IA:** copiados manualmente para a área de transferência; apenas o texto que você colar no serviço de IA escolhido é compartilhado com esse serviço.
+- **Feedback:** o botão **Preparar e-mail** abre um link `mailto:` no seu cliente de e-mail para revisão manual antes do envio.
+
+> **Aviso de segurança:** O IndexedDB é armazenamento local do navegador, mas **não é criptografado pelo aplicativo**. Em dispositivos compartilhados, não ative o salvamento automático sem necessidade e limpe os dados locais ao terminar.
+
+### Comportamento da sessão de 2 horas de inatividade
+- Aos **115 minutos** de inatividade, um aviso é exibido no editor.
+- Ao atingir **2 horas (120 minutos)** sem interação:
+  - o conteúdo em memória é limpo (campos, foto, assistente, pilhas de Undo/Redo e contador de PDF);
+  - o **rascunho automático de sessão** (`__session__`) no IndexedDB e os registros temporários em `sessionStorage` são removidos;
+  - **perfis nomeados** salvos explicitamente na barra de perfis permanecem no IndexedDB até serem excluídos manualmente pelo usuário;
+  - para continuar em outro momento ou dispositivo com segurança, exporte um **Backup (.json)** antes de sair.
+
+### Endurecimento técnico
+- **Content-Security-Policy (CSP) estrita:** `default-src 'none'; script-src 'self'; connect-src 'none'; object-src 'none';` — **sem `'unsafe-inline'` em scripts** (zero handlers inline em `index.html`) e sem conexões de rede.
+- **Anti-XSS:** colagem em texto simples nos campos editáveis, construção de modais apenas com `textContent` e migração legada analisada em `<template>` inerte.
+
+---
+
+## Esquema do Backup JSON
+
+O arquivo exportado (`CV-backup.json`) segue um esquema versionado validado integralmente antes de substituir qualquer dado no editor:
+
+```json
+{
+  "formato": "cv-editor",
+  "versao": 2,
+  "exportadoEm": "2026-12-11T15:00:00.000Z",
+  "idiomaPagina": "pt-BR",
+  "configuracao": {
+    "margem": 10,
+    "fonte": "Arial, Helvetica, sans-serif",
+    "tamanho": 10,
+    "idioma": "pt-BR"
+  },
+  "campos": {
+    "nome": "",
+    "cargo": "",
+    "morada": "",
+    "email": "",
+    "telefone": "",
+    "resumo": "",
+    "competencia1": "",
+    "experiencia1Cargo": "",
+    "experiencia1Data": "",
+    "experiencia1Empresa": "",
+    "experiencia1Detalhes": "",
+    "educacao1": ""
+  },
+  "fotografia": null,
+  "textos": {
+    "cvAtualInput": "",
+    "jobDescriptionInput": "",
+    "respostaInput": ""
+  }
+}
+```
+
+- **Regras de validação e migração:** aceita `versao: 1` (legado de 6 competências) e `versao: 2` (`1` a `20` competências, experiências e formações); versões desconhecidas, chaves extras/ausentes, margens/fontes fora dos limites ou fotos sem assinatura binária JPEG/PNG válida (mín. `300 × 400 px`, máx. `5 MB`) são rejeitadas sem alterar o currículo atual.
+
+---
+
+## Limitações Conhecidas
+
+- **Importação heurística de `.docx`/`.txt`:** documentos com tabelas complexas, múltiplas colunas, cabeçalhos/rodapés ou formatação incomum podem exigir revisão manual após importar.
+- **Diferenças entre formatos:** PDF vetorial, DOCX e visualização no navegador podem apresentar pequenas variações de quebra de linha ou espaçamento (no PDF, `Arial`/`Calibri` utilizam `Helvetica` e `Georgia`/`Times New Roman` utilizam `TimesRoman` em codificação WinAnsi, com sanitização automática de símbolos fora desse conjunto).
+- **Compatibilidade com ATS:** depende do parser específico de cada empresa; revise sempre o PDF gerado.
+- **Sem sincronização entre dispositivos:** perfis em IndexedDB ficam restritos ao navegador atual (use **Exportar/Importar Backup `.json`** para transferir).
+- **IA externa opcional:** a qualidade de adaptação e tradução depende do serviço de IA escolhido pelo usuário.
+
+---
+
+## Internacionalização (i18n)
+
+A interface e os títulos do currículo funcionam com **idiomas independentes**:
+- Português (Brasil) — padrão (`pt-BR`)
+- Português (Portugal) (`pt-PT`)
+- Español (`es`)
+- English (`en`)
+
+Trocar o idioma do CV altera apenas títulos e orientações; para traduzir o conteúdo escrito, use o fluxo **Prompt: Traduzir texto do CV** no assistente ✨.
+
+---
 
 ## Testes
 
-Executa `npm test` para os testes automatizados. Os fluxos de foto, ficheiros de texto, impressão e sessão devem também ser verificados no navegador.
+A suíte automatizada (`npm test`) executa em Node.js (`tests/editor.test.cjs`) cobrindo:
+- validação de campos dinâmicos (`1` a `20`), configurações visuais, idiomas e fotos (assinatura binária, MIME e dimensões);
+- serialização, validação e restauração de backups `.json` (`v1` e `v2`) e migração legada (`localStorage`);
+- persistência em IndexedDB (com mock de transações), múltiplos perfis e expiração de 2 horas de inatividade;
+- geração de **PDF vetorial** (texto selecionável, links `mailto:`/`tel:`/`https://`, foto, multi-página, sanitização Unicode) e **DOCX editável**;
+- parser heurístico de `.docx`/`.txt`, pré-visualização, rejeição de arquivos inválidos/corrompidos e lazy loading de bibliotecas;
+- prompts de IA, exclusão de dados pessoais, modal de diff *Antes vs. Depois*, **Undo/Redo**, atalhos seguros de teclado e reordenação/remoção individual de entradas;
+- cálculo de quebra visual multi-página A4, *throttle* de atividade, *debounce* de paginação, ausência de handlers inline e CSP estrita (`script-src 'self'`).
 
-O CSS gerado está incluído no projeto, pelo que não é necessário instalar dependências para utilizar o editor. Após alterar classes no HTML ou JavaScript, executa `npm ci` e `npm run build:css` para atualizar `styles.css`.
+**Ainda fora da automação atual:** testes E2E em navegador real (Playwright/Chromium) para validação visual de `@media print`, IndexedDB nativo do browser e layouts responsivos em dispositivos móveis.
 
-As bibliotecas locais para ler e gerar DOCX e os seus avisos de licença estão em `vendor/`. Após alterar a versão das dependências, executa `npm run build:vendor` para regenerá-los.
+---
+
+## Roadmap
+
+- Captura de screenshots/GIFs demonstrativos em `docs/images/`.
+- Modularização de `editor.js` em arquivos menores por responsabilidade.
+- Suíte E2E em navegador real (Playwright) integrada ao CI.
+- Suporte opcional a fontes TTF embutidas no PDF (Unicode completo), cor de destaque personalizável e PWA para uso offline após a primeira visita.
+
+*(Sincronização em nuvem permanece fora do escopo para preservar a arquitetura zero-backend e a política `connect-src 'none'`.)*
+
+---
+
+## Licenças
+
+Este projeto é distribuído sob a licença **MIT** ([LICENSE](./LICENSE)). As licenças das bibliotecas empacotadas em `vendor/` estão reunidas em [vendor/THIRD-PARTY-NOTICES.txt](./vendor/THIRD-PARTY-NOTICES.txt).

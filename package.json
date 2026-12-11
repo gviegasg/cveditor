@@ -1,15 +1,19 @@
 {
   "private": true,
+  "engines": {
+    "node": ">=18.19.0"
+  },
   "scripts": {
-    "build:css": "tailwindcss -i ./tailwind.css -o ./styles.css --minify --content './index.html,./editor.js,./interface.js'",
+    "build:css": "tailwindcss -i ./tailwind.css -o ./styles.css --minify --content './index.html,./editor.js,./interface.js,./cv-import.js,./storage.js,./pdf-export.js'",
     "test": "node --test tests/editor.test.cjs",
-    "build:vendor": "esbuild node_modules/mammoth/lib/index.js --bundle --platform=browser --format=iife --global-name=mammoth --outfile=vendor/mammoth.browser.js && esbuild node_modules/docx/dist/index.mjs --bundle --platform=browser --format=iife --global-name=docx --outfile=vendor/docx.browser.js --minify && node scripts/vendor-licenses.cjs"
+    "build:vendor": "esbuild node_modules/mammoth/lib/index.js --bundle --platform=browser --format=iife --global-name=mammoth --outfile=vendor/mammoth.browser.js --minify && esbuild node_modules/docx/dist/index.mjs --bundle --platform=browser --format=iife --global-name=docx --outfile=vendor/docx.browser.js --minify && esbuild node_modules/pdf-lib/es/index.js --bundle --platform=browser --format=iife --global-name=PDFLib --outfile=vendor/pdf-lib.browser.js --minify && node scripts/vendor-licenses.cjs"
   },
   "devDependencies": {
     "docx": "9.16.2",
     "esbuild": "0.28.2",
     "jszip": "3.10.2",
     "mammoth": "1.13.0",
+    "pdf-lib": "1.17.1",
     "tailwindcss": "3.4.19"
   }
 }

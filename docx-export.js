@@ -96,11 +96,15 @@ function criarDocumentoDocx(campos, configuracao, labels, fotografia) {
     section(labels.summary, campos.resumo ? [paragraph(campos.resumo)] : []);
 
     const skillWidths = [Math.floor((rightWidth - 100) / 2), Math.ceil((rightWidth - 100) / 2)];
+    const skillValues = [];
+    for (let index = 1; Object.hasOwn(campos, `competencia${index}`); index++) {
+        if (campos[`competencia${index}`]) skillValues.push(campos[`competencia${index}`]);
+    }
     const skills = [];
-    for (let index = 1; index <= 6; index += 2) {
-        const left = campos[`competencia${index}`];
-        const right = campos[`competencia${index + 1}`];
-        if (left || right) skills.push(new TableRow({ children: [
+    for (let index = 0; index < skillValues.length; index += 2) {
+        const left = skillValues[index] || '';
+        const right = skillValues[index + 1] || '';
+        skills.push(new TableRow({ children: [
             cell([paragraph(left)], skillWidths[0]),
             cell([paragraph(right)], skillWidths[1])
         ] }));

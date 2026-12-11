@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' mailto:;">
     <title>CV Editor — Criar currículo</title>
     <link rel="stylesheet" href="styles.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" integrity="sha384-Yv5O+t3uE3hunW8uyrbpPW3iw6/5/Y7HitWJBLgqfMoA36NogMmy+8wWZMpn3HWc" crossorigin="anonymous"></script>
     <style>
         /* ==============================================================
            ⚙️  CONFIGURAÇÃO — edita estes valores para ajustar o CV
@@ -38,6 +38,7 @@
 
         /* Folha A4 real (210 × 297 mm) com margem homogénea nos 4 lados */
         .cv-page {
+            position: relative;
             width: 210mm;
             max-width: 100%;
             min-height: 297mm;
@@ -49,6 +50,84 @@
             line-height: var(--entrelinha);
         }
         .cv-page:focus { outline: none; }
+
+        /* Blocos atómicos e separadores visuais multi-página A4 */
+        .cv-section-block,
+        #experienceList > div,
+        #educationList > div,
+        #competenciasGrid > div {
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+        .cv-entry-item {
+            position: relative;
+        }
+        .entry-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            opacity: 0;
+            transition: opacity 0.15s ease;
+            flex-shrink: 0;
+        }
+        .cv-entry-item:hover .entry-actions,
+        .cv-entry-item:focus-within .entry-actions {
+            opacity: 1;
+        }
+        .entry-actions button {
+            font-family: sans-serif;
+            font-size: 10px;
+            line-height: 1;
+            padding: 2px 4px;
+            border-radius: 4px;
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            color: #475569;
+            cursor: pointer;
+        }
+        .entry-actions button:hover {
+            background: #e2e8f0;
+            color: #0f172a;
+        }
+        .cv-page.exporting .entry-actions {
+            display: none !important;
+        }
+        .cv-page-divider {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 16px;
+            transform: translateY(-50%);
+            background: #e5e7eb;
+            border-top: 1px dashed #94a3b8;
+            border-bottom: 1px dashed #94a3b8;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .cv-page-divider span {
+            background: #ffffff;
+            color: #475569;
+            border: 1px solid #cbd5e1;
+            border-radius: 9999px;
+            padding: 1px 10px;
+            font-family: sans-serif;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+        .cv-page-break-spacer {
+            display: block;
+            width: 100%;
+            pointer-events: none;
+        }
+        .cv-page.exporting .cv-page-divider,
+        .cv-page.exporting .cv-page-break-spacer {
+            display: none !important;
+        }
 
         /* Escala tipográfica relativa a --fonte-base (1em = --fonte-base) */
         .fs-nome        { font-size: 2em; }     /* Nome principal        */
@@ -76,11 +155,13 @@
             .cv-page:not(.exporting) #competenciasGrid { grid-template-columns: 1fr; }
             .cv-page:not(.exporting) #experienceList > div > .flex { flex-wrap: wrap; }
             .cv-page:not(.exporting) [data-field] { overflow-wrap: anywhere; }
+            .cv-page:not(.exporting) .cv-page-divider,
+            .cv-page:not(.exporting) .cv-page-break-spacer { display: none !important; }
         }
 
         @page {
             size: A4 portrait;
-            margin: 0; /* a margem real vem de --margem (padding da folha) */
+            margin: var(--margem);
         }
 
         @media print {
@@ -97,10 +178,10 @@
                 box-shadow: none !important;
                 border: none !important;
                 margin: 0 !important;
-                width: 210mm !important;
-                max-width: 210mm !important;
+                width: auto !important;
+                max-width: none !important;
                 min-height: auto !important;
-                padding: var(--margem) !important;
+                padding: 0 !important;
             }
         }
 
@@ -120,7 +201,7 @@
 <body class="bg-gray-200 px-4 pb-4 pt-20 min-[1216px]:pt-4 font-sans text-gray-800 min-h-screen relative flex flex-col items-center">
 
     <div class="no-print fixed inset-x-0 top-0 z-40 flex justify-end bg-gray-200 px-4 py-3 min-[1216px]:left-auto min-[1216px]:p-6 min-[1216px]:bg-transparent min-[1216px]:pointer-events-none">
-        <button id="btnPdf" type="button" onclick="gerarPDF()" class="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full bg-gradient-to-r from-[#004494] to-indigo-600 px-4 text-sm font-bold text-white shadow-lg transition hover:brightness-110 disabled:opacity-70">
+        <button id="btnPdf" type="button" data-action="gerar-pdf" class="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full bg-gradient-to-r from-[#004494] to-indigo-600 px-4 text-sm font-bold text-white shadow-lg transition hover:brightness-110 disabled:opacity-70">
             <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
             </svg>
@@ -221,10 +302,10 @@
                 <article class="rounded-xl border border-slate-200 bg-white p-5">
                     <p class="text-xs font-bold uppercase tracking-wider text-[#004494]">04 · Guarda</p>
                     <h3 class="mt-3 text-base font-bold text-slate-900">Guarda o teu currículo</h3>
-                    <p class="mt-2 text-sm leading-relaxed text-slate-600">Usa Descarregar PDF no canto superior direito ou Descarregar DOCX nos ajustes do editor. Podes continuar a editar nesta aba. Guarda também o texto noutro lugar: estes ficheiros não repõem os campos no editor.</p>
+                    <p class="mt-2 text-sm leading-relaxed text-slate-600">Usa Descarregar PDF no canto superior direito (PDF vetorial selecionável e compatível com ATS) ou Descarregar DOCX nos ajustes do editor. Podes guardar múltiplos perfis localmente e exportar ou importar um backup .json para retomar a edição a qualquer momento.</p>
                 </article>
             </div>
-            <p class="mt-5 text-xs leading-relaxed text-slate-600">Por padrão, os dados são descartados ao atualizar ou fechar a página, ou após 2 horas de inatividade. Podes ativar a recuperação nesta aba após uma atualização. O editor não envia o CV para um servidor. O PDF fica no teu dispositivo. Se enviares um prompt a um serviço de IA, partilharás com ele os dados incluídos. A biblioteca de PDF é carregada de um fornecedor externo, que pode receber dados de ligação, como o endereço IP.</p>
+            <p class="mt-5 text-xs leading-relaxed text-slate-600">O editor funciona 100% no teu navegador, sem servidores nem bibliotecas externas via CDN. Por padrão, os dados são descartados após 2 horas de inatividade ou ao usar Limpar CV; podes ativar a gravação local em IndexedDB, guardar múltiplos perfis ou exportar um backup .json portátil. Se enviares um prompt a um serviço de IA, partilharás com ele apenas os dados incluídos nesse prompt.</p>
         </section>
     </main>
 
@@ -261,40 +342,61 @@
                 </label>
             </div>
             <div class="mt-4 flex flex-wrap items-center gap-3 text-xs text-slate-700">
-                <label class="font-semibold"><input id="includePhoto" type="checkbox" class="mr-1" onchange="alterarFoto()"> Incluir foto no CV</label>
+                <label class="font-semibold"><input id="includePhoto" type="checkbox" class="mr-1"> Incluir foto no CV</label>
                 <label class="cursor-pointer text-[#004494] underline">Escolher foto
-                    <input id="photoUpload" type="file" accept="image/jpeg,image/png" class="sr-only" onchange="previewImage(event)">
+                    <input id="photoUpload" type="file" accept="image/jpeg,image/png" class="sr-only">
                 </label>
-                <button type="button" onclick="removerFoto()" class="text-[#004494] underline">Remover foto</button>
+                <button type="button" data-action="remover-foto" class="text-[#004494] underline">Remover foto</button>
                 <span>JPEG/PNG · mínimo 300 × 400 px · máximo 5 MB · recorte vertical</span>
             </div>
             <div class="mt-4 flex flex-wrap gap-3 text-xs text-[#004494]">
-                <button type="button" onclick="adicionarEntrada('experiencia')" class="font-semibold underline">Adicionar experiência</button>
-                <button type="button" onclick="removerEntrada('experiencia')" class="font-semibold underline">Remover última experiência</button>
-                <button type="button" onclick="adicionarEntrada('educacao')" class="font-semibold underline">Adicionar formação</button>
-                <button type="button" onclick="removerEntrada('educacao')" class="font-semibold underline">Remover última formação</button>
+                <button type="button" data-action="adicionar-entrada" data-entry="competencia" class="font-semibold underline">Adicionar competência</button>
+                <button type="button" data-action="remover-entrada" data-entry="competencia" class="font-semibold underline">Remover última competência</button>
+                <button type="button" data-action="adicionar-entrada" data-entry="experiencia" class="font-semibold underline">Adicionar experiência</button>
+                <button type="button" data-action="remover-entrada" data-entry="experiencia" class="font-semibold underline">Remover última experiência</button>
+                <button type="button" data-action="adicionar-entrada" data-entry="educacao" class="font-semibold underline">Adicionar formação</button>
+                <button type="button" data-action="remover-entrada" data-entry="educacao" class="font-semibold underline">Remover última formação</button>
             </div>
-            <div class="mt-4">
-                <button id="btnDocx" type="button" onclick="gerarDOCX()" class="min-h-11 rounded border border-[#004494] px-4 text-sm font-bold text-[#004494] hover:bg-blue-50 disabled:opacity-70">Descarregar DOCX</button>
-                <p class="mt-1 text-xs text-slate-600">Ficheiro editável no Word e no Google Docs. Revê o formato após abrir: a paginação pode variar.</p>
-                <p id="docxStatus" class="mt-1 text-xs text-slate-700" role="status" aria-live="polite"></p>
+            <div class="mt-4 flex flex-wrap items-center gap-2">
+                <button id="btnDocx" type="button" data-action="gerar-docx" class="min-h-11 rounded border border-[#004494] px-4 text-sm font-bold text-[#004494] hover:bg-blue-50 disabled:opacity-70">Descarregar DOCX</button>
+                <button id="btnExportJson" type="button" data-action="exportar-backup" class="min-h-11 rounded border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">Exportar Backup (.json)</button>
+                <input id="jsonBackupUpload" type="file" accept=".json,application/json" class="hidden">
+                <button id="btnImportJson" type="button" data-action="trigger-click" data-target="jsonBackupUpload" class="min-h-11 rounded border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">Importar Backup (.json)</button>
+                <input id="editorCvImportUpload" type="file" accept=".docx,.txt,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+                <button id="btnImportCvEditor" type="button" data-action="trigger-click" data-target="editorCvImportUpload" class="min-h-11 rounded border border-indigo-300 bg-indigo-50 px-3 text-xs font-bold text-indigo-800 hover:bg-indigo-100">Importar CV para o Editor (.docx/.txt)</button>
+                <button id="btnUndo" type="button" data-action="undo" disabled class="min-h-11 rounded border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-40 disabled:cursor-not-allowed">↩ Desfazer</button>
+                <button id="btnRedo" type="button" data-action="redo" disabled class="min-h-11 rounded border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-40 disabled:cursor-not-allowed">↪ Refazer</button>
             </div>
-            <div class="mt-4 text-xs text-slate-700">
-                <label class="font-semibold"><input id="saveSession" type="checkbox" class="mr-1"> Guardar os dados nesta aba durante a sessão</label>
-                <p class="mt-1">Permite recuperar o CV, a foto, os ajustes e os textos do assistente após atualizar. Ao desmarcar, os dados guardados são apagados. A sessão termina ao fechar a aba ou após 2 horas de inatividade; o navegador pode restaurar abas fechadas.</p>
-                <p id="saveStatus" class="mt-1 font-semibold" role="status" aria-live="polite"></p>
+            <p class="mt-1 text-xs text-slate-600">DOCX editável no Word e no Google Docs. O backup .json guarda o estado completo (textos, foto e ajustes) para continuares depois.</p>
+            <p id="docxStatus" class="mt-1 text-xs text-slate-700" role="status" aria-live="polite"></p>
+            <p id="backupStatus" class="mt-1 text-xs text-slate-700" role="status" aria-live="polite"></p>
+            <div class="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                <label class="font-semibold"><input id="saveSession" type="checkbox" class="mr-1"> Guardar automaticamente no navegador (IndexedDB)</label>
+                <p class="mt-1">Guarda o CV, a fotografia (sem limite curto de quota), os ajustes e os textos do assistente localmente. Ao desmarcar, o rascunho automático é apagado. A sessão ativa expira após 2 horas de inatividade para segurança em dispositivos partilhados.</p>
+                <div id="profileBar" class="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+                    <label class="font-semibold text-slate-700">Perfis locais:
+                        <select id="profileSelect" class="ml-1 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs">
+                            <option value="">Rascunho atual</option>
+                        </select>
+                    </label>
+                    <input id="profileNameInput" type="text" maxlength="60" autocomplete="off" placeholder="Nome do perfil (ex: CV Engenharia)" class="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs w-48">
+                    <button type="button" data-action="guardar-perfil" class="rounded bg-[#004494] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800">Guardar perfil</button>
+                    <button type="button" data-action="novo-perfil" class="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">Novo perfil</button>
+                    <button type="button" data-action="apagar-perfil" class="rounded border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Apagar perfil</button>
+                </div>
+                <p id="saveStatus" class="mt-2 font-semibold" role="status" aria-live="polite"></p>
             </div>
             <p id="controlStatus" class="mt-3 text-xs text-slate-700" role="status" aria-live="polite"></p>
             <p class="mt-2 text-xs text-slate-500">O idioma altera títulos e orientações, não o texto escrito. Para traduzi-lo, usa o prompt de tradução no assistente ✨.</p>
             <p class="mt-2 text-xs text-slate-500"><span>Downloads de PDF iniciados nesta sessão:</span> <span id="pdfCount" aria-live="polite">0</span></p>
-            <p id="pageWarning" class="hidden mt-3 rounded bg-amber-50 p-2 text-xs font-semibold text-amber-800" role="status" aria-live="polite">O conteúdo excede uma página A4. Reduz o texto, a fonte ou a margem antes de descarregar o PDF.</p>
+            <p id="pageWarning" class="hidden mt-3 rounded bg-amber-50 p-2 text-xs font-semibold text-amber-800" role="status" aria-live="polite">O conteúdo excede uma página A4. A pré-visualização mostra a quebra de página; reduz o texto, a fonte ou a margem se preferires 1 página.</p>
             <p id="sessionWarning" class="hidden mt-3 rounded bg-amber-50 p-2 text-xs font-semibold text-amber-800" role="status" aria-live="polite"></p>
         </div>
         <div id="legacyNotice" class="hidden mt-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900">
             <p>Há um rascunho guardado pela versão anterior. Ele continua no navegador até ser apagado. Recupera-o antes de o apagares.</p>
             <div class="mt-3 flex flex-wrap gap-3">
-                <button type="button" onclick="recuperarLegado()" class="font-semibold underline">Recuperar rascunho antigo</button>
-                <button type="button" onclick="apagarLegado()" class="font-semibold underline">Apagar dados antigos</button>
+                <button type="button" data-action="recuperar-legado" class="font-semibold underline">Recuperar rascunho antigo</button>
+                <button type="button" data-action="apagar-legado" class="font-semibold underline">Apagar dados antigos</button>
             </div>
         </div>
     </div>
@@ -318,38 +420,38 @@
             </div>
         </div>
         <hr class="mb-2 mt-1 border-t border-gray-200">
-        <div class="grid grid-cols-12 gap-2 mb-2">
+        <div class="cv-section-block grid grid-cols-12 gap-2 mb-2">
             <div class="col-span-2 text-right border-r-2 cv-border pr-2"><h2 data-cv-label="summary" class="cv-blue font-bold fs-seccao tracking-wider uppercase mt-0.5">Resumo Profissional</h2></div>
             <div class="col-span-10 pl-2"><p id="resumoTexto" data-field="resumo" data-placeholder="Resume a tua experiência, pontos fortes e objetivo profissional em algumas frases." contenteditable="true" aria-label="Resumo profissional" class="fs-corpo text-gray-700 leading-snug break-words"></p></div>
         </div>
-        <div class="grid grid-cols-12 gap-2 mb-2">
+        <div class="cv-section-block grid grid-cols-12 gap-2 mb-2">
             <div class="col-span-2 text-right border-r-2 cv-border pr-2"><h2 data-cv-label="skills" class="cv-blue font-bold fs-seccao tracking-wider uppercase mt-0.5">Competências</h2></div>
             <div class="col-span-10 pl-2">
                 <div id="competenciasGrid" class="grid grid-cols-2 gap-x-3 gap-y-0.5 fs-corpo text-gray-700 leading-tight">
-                    <p data-field="competencia1" data-placeholder="Indica uma competência relevante" contenteditable="true" aria-label="Competência 1"></p>
-                    <p data-field="competencia2" data-placeholder="Indica outra competência relevante" contenteditable="true" aria-label="Competência 2"></p>
-                    <p data-field="competencia3" data-placeholder="Indica ferramentas ou conhecimentos" contenteditable="true" aria-label="Competência 3"></p>
-                    <p data-field="competencia4" data-placeholder="Indica uma habilidade profissional" contenteditable="true" aria-label="Competência 4"></p>
-                    <p data-field="competencia5" data-placeholder="Indica outra habilidade profissional" contenteditable="true" aria-label="Competência 5"></p>
-                    <p data-field="competencia6" data-placeholder="Indica idiomas ou outras competências" contenteditable="true" aria-label="Competência 6"></p>
+                    <div class="cv-entry-item flex items-start gap-1"><p data-field="competencia1" data-placeholder="Indica uma competência relevante" contenteditable="true" aria-label="Competência 1" class="flex-1"></p><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="competencia" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="competencia" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="competencia" aria-label="Remover entrada" title="Remover entrada">×</button></span></div>
+                    <div class="cv-entry-item flex items-start gap-1"><p data-field="competencia2" data-placeholder="Indica outra competência relevante" contenteditable="true" aria-label="Competência 2" class="flex-1"></p><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="competencia" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="competencia" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="competencia" aria-label="Remover entrada" title="Remover entrada">×</button></span></div>
+                    <div class="cv-entry-item flex items-start gap-1"><p data-field="competencia3" data-placeholder="Indica ferramentas ou conhecimentos" contenteditable="true" aria-label="Competência 3" class="flex-1"></p><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="competencia" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="competencia" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="competencia" aria-label="Remover entrada" title="Remover entrada">×</button></span></div>
+                    <div class="cv-entry-item flex items-start gap-1"><p data-field="competencia4" data-placeholder="Indica uma habilidade profissional" contenteditable="true" aria-label="Competência 4" class="flex-1"></p><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="competencia" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="competencia" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="competencia" aria-label="Remover entrada" title="Remover entrada">×</button></span></div>
+                    <div class="cv-entry-item flex items-start gap-1"><p data-field="competencia5" data-placeholder="Indica outra habilidade profissional" contenteditable="true" aria-label="Competência 5" class="flex-1"></p><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="competencia" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="competencia" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="competencia" aria-label="Remover entrada" title="Remover entrada">×</button></span></div>
+                    <div class="cv-entry-item flex items-start gap-1"><p data-field="competencia6" data-placeholder="Indica idiomas ou outras competências" contenteditable="true" aria-label="Competência 6" class="flex-1"></p><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="competencia" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="competencia" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="competencia" aria-label="Remover entrada" title="Remover entrada">×</button></span></div>
                 </div>
             </div>
         </div>
         <div class="grid grid-cols-12 gap-2 mb-2">
             <div class="col-span-2 text-right border-r-2 cv-border pr-2"><h2 data-cv-label="experience" class="cv-blue font-bold fs-seccao tracking-wider uppercase mt-0.5">Experiência</h2></div>
             <div id="experienceList" class="col-span-10 pl-2 space-y-1.5 text-left break-words">
-                <div>
-                    <div class="flex justify-between items-baseline gap-2"><h3 data-field="experiencia1Cargo" data-placeholder="Cargo desempenhado" contenteditable="true" aria-label="Cargo da experiência 1" class="font-bold text-gray-800 fs-titulo-item"></h3><span data-field="experiencia1Data" data-placeholder="Mês/ano – mês/ano" contenteditable="true" aria-label="Período da experiência 1" class="fs-data font-semibold cv-blue"></span></div>
+                <div class="cv-entry-item">
+                    <div class="flex justify-between items-baseline gap-2"><h3 data-field="experiencia1Cargo" data-placeholder="Cargo desempenhado" contenteditable="true" aria-label="Cargo da experiência 1" class="font-bold text-gray-800 fs-titulo-item"></h3><div class="flex items-center gap-1"><span data-field="experiencia1Data" data-placeholder="Mês/ano – mês/ano" contenteditable="true" aria-label="Período da experiência 1" class="fs-data font-semibold cv-blue"></span><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="experiencia" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="experiencia" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="experiencia" aria-label="Remover entrada" title="Remover entrada">×</button></span></div></div>
                     <p data-field="experiencia1Empresa" data-placeholder="Empresa e local" contenteditable="true" aria-label="Empresa da experiência 1" class="fs-corpo font-medium text-gray-600 border-b border-gray-100"></p>
                     <p data-field="experiencia1Detalhes" data-placeholder="Descreve responsabilidades e resultados concretos." contenteditable="true" aria-label="Detalhes da experiência 1" class="fs-detalhe text-gray-700 leading-snug whitespace-pre-wrap"></p>
                 </div>
-                <div>
-                    <div class="flex justify-between items-baseline gap-2"><h3 data-field="experiencia2Cargo" data-placeholder="Outro cargo desempenhado" contenteditable="true" aria-label="Cargo da experiência 2" class="font-bold text-gray-800 fs-titulo-item"></h3><span data-field="experiencia2Data" data-placeholder="Mês/ano – mês/ano" contenteditable="true" aria-label="Período da experiência 2" class="fs-data font-semibold cv-blue"></span></div>
+                <div class="cv-entry-item">
+                    <div class="flex justify-between items-baseline gap-2"><h3 data-field="experiencia2Cargo" data-placeholder="Outro cargo desempenhado" contenteditable="true" aria-label="Cargo da experiência 2" class="font-bold text-gray-800 fs-titulo-item"></h3><div class="flex items-center gap-1"><span data-field="experiencia2Data" data-placeholder="Mês/ano – mês/ano" contenteditable="true" aria-label="Período da experiência 2" class="fs-data font-semibold cv-blue"></span><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="experiencia" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="experiencia" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="experiencia" aria-label="Remover entrada" title="Remover entrada">×</button></span></div></div>
                     <p data-field="experiencia2Empresa" data-placeholder="Empresa e local" contenteditable="true" aria-label="Empresa da experiência 2" class="fs-corpo font-medium text-gray-600 border-b border-gray-100"></p>
                     <p data-field="experiencia2Detalhes" data-placeholder="Descreve responsabilidades e resultados concretos." contenteditable="true" aria-label="Detalhes da experiência 2" class="fs-detalhe text-gray-700 leading-snug whitespace-pre-wrap"></p>
                 </div>
-                <div>
-                    <div class="flex justify-between items-baseline gap-2"><h3 data-field="experiencia3Cargo" data-placeholder="Outro cargo desempenhado" contenteditable="true" aria-label="Cargo da experiência 3" class="font-bold text-gray-800 fs-titulo-item"></h3><span data-field="experiencia3Data" data-placeholder="Mês/ano – mês/ano" contenteditable="true" aria-label="Período da experiência 3" class="fs-data font-semibold cv-blue"></span></div>
+                <div class="cv-entry-item">
+                    <div class="flex justify-between items-baseline gap-2"><h3 data-field="experiencia3Cargo" data-placeholder="Outro cargo desempenhado" contenteditable="true" aria-label="Cargo da experiência 3" class="font-bold text-gray-800 fs-titulo-item"></h3><div class="flex items-center gap-1"><span data-field="experiencia3Data" data-placeholder="Mês/ano – mês/ano" contenteditable="true" aria-label="Período da experiência 3" class="fs-data font-semibold cv-blue"></span><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="experiencia" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="experiencia" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="experiencia" aria-label="Remover entrada" title="Remover entrada">×</button></span></div></div>
                     <p data-field="experiencia3Empresa" data-placeholder="Empresa e local" contenteditable="true" aria-label="Empresa da experiência 3" class="fs-corpo font-medium text-gray-600 border-b border-gray-100"></p>
                     <p data-field="experiencia3Detalhes" data-placeholder="Descreve responsabilidades e resultados concretos." contenteditable="true" aria-label="Detalhes da experiência 3" class="fs-detalhe text-gray-700 leading-snug whitespace-pre-wrap"></p>
                 </div>
@@ -358,15 +460,15 @@
         <div class="grid grid-cols-12 gap-2">
             <div class="col-span-2 text-right border-r-2 cv-border pr-2"><h2 data-cv-label="education" class="cv-blue font-bold fs-seccao tracking-wider uppercase mt-0.5">Educação e Estudos</h2></div>
             <div id="educationList" class="col-span-10 pl-2 space-y-0.5 fs-corpo text-gray-700">
-                <p data-field="educacao1" data-placeholder="Curso, instituição e data de conclusão ou situação atual" contenteditable="true" aria-label="Educação 1"></p>
-                <p data-field="educacao2" data-placeholder="Outra formação, instituição e data" contenteditable="true" aria-label="Educação 2"></p>
-                <p data-field="educacao3" data-placeholder="Outra formação, instituição e data" contenteditable="true" aria-label="Educação 3"></p>
+                <div class="cv-entry-item flex items-start gap-1"><p data-field="educacao1" data-placeholder="Curso, instituição e data de conclusão ou situação atual" contenteditable="true" aria-label="Educação 1" class="flex-1"></p><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="educacao" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="educacao" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="educacao" aria-label="Remover entrada" title="Remover entrada">×</button></span></div>
+                <div class="cv-entry-item flex items-start gap-1"><p data-field="educacao2" data-placeholder="Outra formação, instituição e data" contenteditable="true" aria-label="Educação 2" class="flex-1"></p><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="educacao" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="educacao" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="educacao" aria-label="Remover entrada" title="Remover entrada">×</button></span></div>
+                <div class="cv-entry-item flex items-start gap-1"><p data-field="educacao3" data-placeholder="Outra formação, instituição e data" contenteditable="true" aria-label="Educação 3" class="flex-1"></p><span class="entry-actions no-print"><button type="button" data-entry-move="up" data-entry-type="educacao" aria-label="Mover para cima" title="Mover para cima">↑</button><button type="button" data-entry-move="down" data-entry-type="educacao" aria-label="Mover para baixo" title="Mover para baixo">↓</button><button type="button" data-entry-remove="true" data-entry-type="educacao" aria-label="Remover entrada" title="Remover entrada">×</button></span></div>
             </div>
         </div>
     </div>
 
     <footer class="no-print w-full max-w-[210mm] py-6">
-        <button type="button" onclick="reporOriginal()" class="mb-6 min-h-11 rounded border border-gray-300 bg-white px-3 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-100" title="Descarta as edições desta sessão">
+        <button type="button" data-action="limpar-cv" class="mb-6 min-h-11 rounded border border-gray-300 bg-white px-3 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-100" title="Descarta as edições desta sessão">
             Limpar CV
         </button>
         <div class="rounded-xl border border-slate-200 bg-white p-3">
@@ -375,7 +477,7 @@
             <p id="donationOffer" class="hidden mt-2 text-sm text-slate-600">Se o editor te ajudou, podes apoiar o projeto com uma contribuição voluntária.
                 <a id="donationLink" target="_blank" rel="noopener noreferrer" class="ml-1 font-semibold text-[#004494] underline">Apoiar o projeto</a>
             </p>
-            <form onsubmit="enviarFeedback(event)" class="mt-2">
+            <form data-feedback-form class="mt-2">
                 <label for="feedbackFooter" class="text-sm font-semibold text-slate-700">Sugestão ou comentário (até 1500 caracteres)</label>
                 <textarea id="feedbackFooter" name="mensagem" required maxlength="1500" autocomplete="off" rows="3" class="mt-1 block w-full rounded border border-slate-300 p-2 text-sm" placeholder="Escreve aqui a tua mensagem"></textarea>
                 <p class="mt-1 text-xs text-slate-600">Abre o teu aplicativo de e-mail para confirmares o envio a <span data-feedback-email class="font-semibold"></span>. Não incluas dados pessoais ou o teu CV.</p>
@@ -388,14 +490,40 @@
     <dialog id="feedbackDialog" aria-labelledby="feedbackDialogTitle" class="no-print m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-700 shadow-2xl backdrop:bg-transparent [&:not([open])]:hidden">
         <div class="flex items-center justify-between gap-2">
             <h2 id="feedbackDialogTitle" class="text-base font-bold text-slate-900">Sugestões e reclamações</h2>
-            <button type="button" autofocus onclick="this.closest('dialog').close()" class="min-h-11 shrink-0 rounded px-2 font-semibold text-[#004494] hover:bg-blue-50">Fechar</button>
+            <button type="button" autofocus data-action="close-dialog" class="min-h-11 shrink-0 rounded px-2 font-semibold text-[#004494] hover:bg-blue-50">Fechar</button>
         </div>
-        <form onsubmit="enviarFeedback(event)" class="mt-1">
+        <form data-feedback-form class="mt-1">
             <label for="feedbackAfterPdf" class="sr-only">Sugestão ou comentário (até 1500 caracteres)</label>
             <textarea id="feedbackAfterPdf" name="mensagem" required maxlength="1500" autocomplete="off" rows="2" class="block w-full rounded border border-slate-300 p-2 text-base" placeholder="O que podemos melhorar?"></textarea>
             <button type="submit" class="mt-2 min-h-11 rounded bg-[#004494] px-4 font-semibold text-white hover:bg-blue-800">Preparar e-mail</button>
             <p data-feedback-status role="status" aria-live="polite" class="mt-2 empty:mt-0 text-xs"></p>
         </form>
+    </dialog>
+
+    <dialog id="importPreviewDialog" aria-labelledby="importPreviewTitle" class="no-print m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-xl border border-slate-300 bg-white p-5 text-sm text-slate-700 shadow-2xl backdrop:bg-slate-900/40 [&:not([open])]:hidden">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+            <h2 id="importPreviewTitle" class="text-base font-bold text-slate-900">Pré-visualização da importação do CV</h2>
+            <button type="button" data-action="cancelar-importacao" class="min-h-11 shrink-0 rounded px-2 font-semibold text-slate-600 hover:bg-slate-100">Fechar</button>
+        </div>
+        <p class="mt-2 text-xs text-slate-600">Confirma os campos detetados abaixo antes de substituir o conteúdo atual do editor. Poderás reverter com «Desfazer».</p>
+        <div id="importPreviewContent" class="mt-3 space-y-3 max-h-[55dvh] overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"></div>
+        <div class="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" data-action="cancelar-importacao" class="min-h-11 rounded border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-100">Cancelar</button>
+            <button id="btnConfirmImport" type="button" data-action="confirmar-importacao" class="min-h-11 rounded bg-[#004494] px-4 text-xs font-bold text-white hover:bg-blue-800">Confirmar e preencher editor</button>
+        </div>
+    </dialog>
+
+    <dialog id="aiDiffDialog" aria-labelledby="aiDiffTitle" class="no-print m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-xl border border-slate-300 bg-white p-5 text-sm text-slate-700 shadow-2xl backdrop:bg-slate-900/40 [&:not([open])]:hidden">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+            <h2 id="aiDiffTitle" class="text-base font-bold text-slate-900">Rever alterações antes de aplicar</h2>
+            <button type="button" data-action="cancelar-diff-ia" class="min-h-11 shrink-0 rounded px-2 font-semibold text-slate-600 hover:bg-slate-100">Fechar</button>
+        </div>
+        <p class="mt-2 text-xs text-slate-600">Compara os campos antes e depois de aplicar a resposta da IA. Poderás reverter com «Desfazer» após confirmar.</p>
+        <div id="aiDiffContent" class="mt-3 space-y-3 max-h-[55dvh] overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"></div>
+        <div class="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" data-action="cancelar-diff-ia" class="min-h-11 rounded border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-100">Cancelar</button>
+            <button id="btnConfirmAiDiff" type="button" data-action="confirmar-diff-ia" class="min-h-11 rounded bg-green-600 px-4 text-xs font-bold text-white hover:bg-green-700">Confirmar e aplicar</button>
+        </div>
     </dialog>
 
     <!-- 🤖 Assistente IA de Carreira (não imprime) -->
@@ -405,20 +533,20 @@
                 <h3 class="font-bold text-[#004494] flex items-center gap-2">
                     <span class="text-xl">✨</span> Coach de Carreira
                 </h3>
-                <button onclick="toggleAiPanel()" aria-label="Fechar assistente" class="text-gray-600 hover:text-gray-800">
+                <button type="button" data-action="toggle-ai" aria-label="Fechar assistente" class="text-gray-600 hover:text-gray-800">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
                 </button>
             </div>
 
             <p class="text-xs text-gray-600 mb-3 leading-snug">Sem chave API: gera um prompt, envia-o no teu chat de IA preferido (ChatGPT, Gemini, Copilot…) e, no caso da adaptação do CV, cola aqui a resposta para aplicar ao documento.</p>
-            <p class="text-xs text-gray-600 mb-3 leading-snug">Aceita apenas ficheiros .txt ou .docx até 5 MB. O texto é lido no navegador e colocado no assistente, não preenche automaticamente o CV.</p>
+            <p class="text-xs text-gray-600 mb-3 leading-snug">Aceita apenas ficheiros .txt ou .docx até 5 MB. O texto carregado aqui fica apenas no assistente; para preencher os campos do CV automaticamente, usa «Importar CV para o Editor».</p>
 
             <label for="cvAtualInput" class="text-xs font-bold text-gray-600 uppercase tracking-wide mb-1">1 · O teu CV atual (opcional)</label>
             <textarea id="cvAtualInput" autocomplete="off" class="w-full text-base p-3 border border-gray-300 rounded-lg mb-1 h-20 focus:outline-none focus:border-[#004494]" placeholder="Cola aqui o teu CV atual ou usa o botão abaixo. Se deixares vazio, usamos as secções profissionais do editor."></textarea>
             <div class="flex flex-wrap items-center gap-x-3">
-                <button type="button" onclick="usarTextoDoEditor()" aria-describedby="cvEditorImportHelp" class="rounded bg-blue-50 px-3 py-2 text-xs font-semibold text-[#004494] hover:bg-blue-100">Usar texto do editor</button>
-                <input type="file" id="cvFileUpload" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden" onchange="carregarTextoFicheiro(event, 'cvAtualInput', 'CV')">
-                <button type="button" onclick="document.getElementById('cvFileUpload').click()" class="text-xs text-[#004494] font-semibold hover:underline py-2">📎 Carregar CV .txt ou .docx</button>
+                <button type="button" data-action="usar-texto-editor" aria-describedby="cvEditorImportHelp" class="rounded bg-blue-50 px-3 py-2 text-xs font-semibold text-[#004494] hover:bg-blue-100">Usar texto do editor</button>
+                <input type="file" id="cvFileUpload" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+                <button type="button" data-action="trigger-click" data-target="cvFileUpload" class="text-xs text-[#004494] font-semibold hover:underline py-2">📎 Carregar CV .txt ou .docx</button>
             </div>
             <p id="cvEditorImportHelp" class="mt-1 text-xs text-gray-600">Do resumo à formação, sem os dados do cabeçalho do CV.</p>
             <p id="cvImportStatus" class="mb-3 mt-1 text-xs font-semibold text-slate-700 empty:mt-0" role="status"></p>
@@ -426,42 +554,43 @@
             <label for="jobDescriptionInput" class="text-xs font-bold text-gray-600 uppercase tracking-wide mb-1">2 · Anúncio da vaga</label>
             <textarea id="jobDescriptionInput" autocomplete="off" class="w-full text-base p-3 border border-gray-300 rounded-lg mb-1 h-20 focus:outline-none focus:border-[#004494]" placeholder="Cola aqui o anúncio da vaga a que te candidatas"></textarea>
             <div class="flex items-center gap-2 mb-3">
-                <input type="file" id="jobFileUpload" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden" onchange="carregarTextoFicheiro(event, 'jobDescriptionInput', 'anúncio da vaga')">
-                <button type="button" onclick="document.getElementById('jobFileUpload').click()" class="text-xs text-[#004494] font-semibold hover:underline py-2">📎 Carregar vaga .txt ou .docx</button>
+                <input type="file" id="jobFileUpload" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+                <button type="button" data-action="trigger-click" data-target="jobFileUpload" class="text-xs text-[#004494] font-semibold hover:underline py-2">📎 Carregar vaga .txt ou .docx</button>
             </div>
 
-            <button onclick="gerarPrompt('adaptar')" class="w-full bg-gradient-to-r from-[#004494] to-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:opacity-90 transition mb-2">🎯 Gerar prompt: Adaptar CV à vaga</button>
+            <button type="button" data-action="gerar-prompt" data-prompt="adaptar" class="w-full bg-gradient-to-r from-[#004494] to-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:opacity-90 transition mb-2">🎯 Gerar prompt: Adaptar CV à vaga</button>
             <div class="grid grid-cols-2 gap-2 mb-3">
-                <button onclick="gerarPrompt('entrevista')" class="bg-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-indigo-700 transition">Prompt: Entrevista</button>
-                <button onclick="gerarPrompt('carta')" class="bg-[#004494] text-white text-xs py-3 rounded-lg font-bold hover:bg-blue-800 transition">Prompt: Carta</button>
+                <button type="button" data-action="gerar-prompt" data-prompt="entrevista" class="bg-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-indigo-700 transition">Prompt: Entrevista</button>
+                <button type="button" data-action="gerar-prompt" data-prompt="carta" class="bg-[#004494] text-white text-xs py-3 rounded-lg font-bold hover:bg-blue-800 transition">Prompt: Carta</button>
             </div>
-            <button type="button" onclick="gerarPromptTraducao()" class="w-full bg-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-indigo-700 transition mb-2">Prompt: Traduzir texto do CV</button>
+            <button type="button" data-action="gerar-prompt-traducao" class="w-full bg-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-indigo-700 transition mb-2">Prompt: Traduzir texto do CV</button>
             <p class="text-xs text-gray-600 mb-3">Seleciona o idioma do CV, gera o prompt e envia-o à IA que escolheres. O prompt inclui a morada e os campos profissionais preenchidos, mas não os campos de nome, email, telefone ou foto. Revê o conteúdo: outros campos podem conter dados pessoais.</p>
 
             <div id="promptBox" class="hidden">
                 <label for="promptOutput" class="text-xs font-bold text-gray-600 uppercase tracking-wide mb-1">3 · Prompt gerado — copia e envia na tua IA</label>
                 <textarea id="promptOutput" readonly autocomplete="off" class="w-full text-base p-3 border border-gray-300 rounded-lg mb-1 h-24 bg-gray-50 focus:outline-none"></textarea>
-                <button id="btnCopiar" onclick="copiarPrompt()" class="w-full bg-gray-700 text-white text-xs py-3 rounded-lg font-bold hover:bg-gray-900 transition mb-3">📋 Copiar prompt</button>
+                <button id="btnCopiar" type="button" data-action="copiar-prompt" class="w-full bg-gray-700 text-white text-xs py-3 rounded-lg font-bold hover:bg-gray-900 transition mb-3">📋 Copiar prompt</button>
             </div>
 
             <label for="respostaInput" class="text-xs font-bold text-gray-600 uppercase tracking-wide mb-1">4 · Cola a resposta da IA (adaptação ou tradução)</label>
             <textarea id="respostaInput" autocomplete="off" class="w-full text-base p-3 border border-gray-300 rounded-lg mb-2 h-20 focus:outline-none focus:border-[#004494]" placeholder="Cola aqui o JSON da resposta da IA"></textarea>
-            <button onclick="aplicarResposta()" class="w-full bg-green-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-green-700 transition">✅ Aplicar resposta ao CV</button>
-            <button type="button" onclick="aplicarTraducao()" class="w-full bg-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-indigo-700 transition mt-2">Aplicar tradução ao CV</button>
+            <button type="button" data-action="aplicar-resposta" class="w-full bg-green-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-green-700 transition">✅ Aplicar resposta ao CV</button>
+            <button type="button" data-action="aplicar-traducao" class="w-full bg-indigo-600 text-white text-xs py-3 rounded-lg font-bold hover:bg-indigo-700 transition mt-2">Aplicar tradução ao CV</button>
 
             <div id="aiResultBox" class="hidden flex-col mt-2 border-t pt-3" role="status" aria-live="polite">
                 <div id="aiOutputText" class="w-full text-xs p-3 bg-gray-50 rounded-lg whitespace-pre-wrap text-gray-700"></div>
             </div>
         </div>
-        <button onclick="toggleAiPanel()" aria-label="Abrir ou fechar assistente de carreira" title="Assistente de carreira" class="pointer-events-auto bg-gradient-to-r from-[#004494] to-indigo-600 text-white p-4 rounded-full shadow-2xl hover:scale-105 transition-transform flex items-center justify-center">
+        <button type="button" data-action="toggle-ai" aria-label="Abrir ou fechar assistente de carreira" title="Assistente de carreira" class="pointer-events-auto bg-gradient-to-r from-[#004494] to-indigo-600 text-white p-4 rounded-full shadow-2xl hover:scale-105 transition-transform flex items-center justify-center">
             <span class="text-2xl">✨</span>
         </button>
     </div>
 
-    <script src="vendor/mammoth.browser.js"></script>
-    <script src="vendor/docx.browser.js"></script>
     <script src="interface.js"></script>
+    <script src="storage.js"></script>
+    <script src="cv-import.js"></script>
     <script src="docx-export.js"></script>
+    <script src="pdf-export.js"></script>
     <script src="editor.js"></script>
 </body>
 </html>

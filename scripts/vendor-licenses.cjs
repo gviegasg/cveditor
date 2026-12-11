@@ -4,6 +4,10 @@ const path = require('node:path');
 const licenses = [
     ['mammoth', 'LICENSE'],
     ['docx', 'LICENSE'],
+    ['pdf-lib', 'LICENSE.md'],
+    ['@pdf-lib/standard-fonts', 'LICENSE.md'],
+    ['@pdf-lib/upng', 'LICENSE'],
+    ['tslib', 'LICENSE.txt'],
     ['fflate', 'LICENSE'],
     ['nanoid (docx)', path.join(path.dirname(require.resolve('nanoid', { paths: [require.resolve('docx')] })), 'LICENSE')],
     ['@xmldom/xmldom', 'LICENSE'],
